@@ -1,15 +1,28 @@
 package com.defspacemine.snapshotpve;
 
+import com.destroystokyo.paper.profile.ProfileProperty;
 import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
+import com.github.retrooper.packetevents.protocol.player.Equipment;
+import com.github.retrooper.packetevents.protocol.player.EquipmentSlot;
+import com.github.retrooper.packetevents.protocol.player.TextureProperty;
+import com.github.retrooper.packetevents.protocol.player.UserProfile;
 import com.github.retrooper.packetevents.util.Vector3d;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCamera;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnEntity;
+import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -334,7 +348,13 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         int pointNumber = parsePointNumber(args[2]);
         long ticksToNext = parsePointDuration(args[3]);
         int interpolationTypeIndex = useSenderPosition ? 4 : 9;
-        CameraPoint location;
+        CameraInterpolation.Type interpolationType = CameraInterpolation.parseType(
+            args[interpolationTypeIndex]
+        );
+        int easingFactor = parseEasingFactor(
+            args[interpolationTypeIndex + 1]
+        );
+        InterpolationPoint point;
         if (useSenderPosition) {
             Location senderLocation = senderOrigin(sender);
             if (senderLocation == null) {
@@ -342,22 +362,12 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                     "Omitting the position requires a player or command block."
                 );
             }
-            location = pointFromLocation(senderLocation);
+            point = new InterpolationPoint(
+                pointFromLocation(senderLocation), ticksToNext, interpolationType, easingFactor
+            );
         } else {
-            location = parsePointLocation(args, 4);
+            point = parseExplicitPoint(args, 4, ticksToNext, interpolationType, easingFactor);
         }
-        CameraInterpolation.Type interpolationType = CameraInterpolation.parseType(
-            args[interpolationTypeIndex]
-        );
-        int easingFactor = parseEasingFactor(
-            args[interpolationTypeIndex + 1]
-        );
-        InterpolationPoint point = new InterpolationPoint(
-            location,
-            ticksToNext,
-            interpolationType,
-            easingFactor
-        );
 
         List<InterpolationPoint> updatedPoints = new ArrayList<>(
             definition.interpolationPoints
@@ -475,11 +485,11 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             sender.sendMessage(
                 (i + 1) +
                     ": x=" +
-                    point.location.x +
+                    point.formatCoordinate("x") +
                     " y=" +
-                    point.location.y +
+                    point.formatCoordinate("y") +
                     " z=" +
-                    point.location.z +
+                    point.formatCoordinate("z") +
                     " pitch=" +
                     point.location.pitch +
                     " yaw=" +
@@ -707,13 +717,22 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         return factor;
     }
 
-    private static CameraPoint parsePointLocation(String[] args, int offset) {
-        double x = parseFiniteDouble(args[offset], "x");
-        double y = parseFiniteDouble(args[offset + 1], "y");
-        double z = parseFiniteDouble(args[offset + 2], "z");
+    static InterpolationPoint parseExplicitPoint(
+        String[] args, int offset, long ticksToNext,
+        CameraInterpolation.Type interpolationType, int easingFactor
+    ) {
+        double x = InterpolationPoint.parsePointCoordinate(args[offset], "x");
+        double y = InterpolationPoint.parsePointCoordinate(args[offset + 1], "y");
+        double z = InterpolationPoint.parsePointCoordinate(args[offset + 2], "z");
         double pitch = parseFiniteDouble(args[offset + 3], "pitch");
         double yaw = parseFiniteDouble(args[offset + 4], "yaw");
-        return validatedPointLocation(x, y, z, pitch, yaw);
+        return new InterpolationPoint(
+            validatedPointLocation(x, y, z, pitch, yaw),
+            ticksToNext, interpolationType, easingFactor,
+            args[offset].startsWith("~"),
+            args[offset + 1].startsWith("~"),
+            args[offset + 2].startsWith("~")
+        );
     }
 
     private static CameraPoint validatedPointLocation(
@@ -770,21 +789,21 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
     }
 
     private void playCamera(CommandSender sender, String[] args) {
-        if (args.length != 3) {
+        if (args.length != 3 && args.length != 4) {
             sender.sendMessage(
-                "Usage: /pvecam play <name> <player-selector>"
+                "Usage: /pvecam play <name> <player-selector> [visible|hidden]"
             );
             return;
         }
 
+        boolean showPlayer = args.length == 4 && parsePlayerVisibility(args[3]);
         String name = normalizeName(args[1]);
         CameraDefinition definition = cameras.get(name);
         if (definition == null) {
             sender.sendMessage("Unknown camera '" + name + "'.");
             return;
         }
-        List<MotionSegment> segments = definition.playbackSegments();
-        if (segments.isEmpty()) {
+        if (!definition.hasPlayablePath()) {
             sender.sendMessage("Camera '" + name + "' has no playable path.");
             return;
         }
@@ -797,13 +816,23 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
 
         int started = 0;
         for (Player target : targets) {
-            if (startCamera(target, name, segments)) {
+            if (startCamera(target, name, definition, showPlayer)) {
                 started++;
             }
         }
         sender.sendMessage(
             "Started camera '" + name + "' for " + started + " player(s)."
         );
+    }
+
+    static boolean parsePlayerVisibility(String value) {
+        return switch (value.toLowerCase(Locale.ROOT)) {
+            case "visible" -> true;
+            case "hidden" -> false;
+            default -> throw new IllegalArgumentException(
+                "Player visibility must be visible or hidden."
+            );
+        };
     }
 
     private void stopCamera(CommandSender sender, String[] args) {
@@ -838,7 +867,8 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
     private boolean startCamera(
         Player player,
         String cameraName,
-        List<MotionSegment> segments
+        CameraDefinition definition,
+        boolean showPlayer
     ) {
         CameraSession previous = activeSessions.get(player.getUniqueId());
         if (previous != null) {
@@ -846,6 +876,15 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         }
 
         pendingRespawnRestore.remove(player.getUniqueId());
+        List<MotionSegment> segments;
+        try {
+            segments = definition.playbackSegments(player.getLocation());
+        } catch (IllegalArgumentException exception) {
+            player.sendMessage(
+                "PVE camera '" + cameraName + "' cannot start: " + exception.getMessage()
+            );
+            return false;
+        }
         CameraPoint firstPoint = segments.get(0).evaluate(0);
         PlayerState state = new PlayerState(player);
         CameraSession session = new CameraSession(
@@ -853,12 +892,18 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             cameraName,
             segments,
             state,
-            NEXT_CAMERA_ENTITY_ID.getAndDecrement()
+            NEXT_CAMERA_ENTITY_ID.getAndDecrement(),
+            showPlayer
         );
         activeSessions.put(player.getUniqueId(), session);
         boolean started = false;
         try {
             state.addCameraTag(player);
+            if (session.showPlayerCopy && isCameraChunkSent(player, firstPoint)) {
+                sendPlayerCopy(session);
+            } else if (session.showPlayerCopy) {
+                switchToHidden(session);
+            }
             player.setGameMode(GameMode.SPECTATOR);
             if (!movePlayerForChunks(session, firstPoint)) {
                 finishSession(session, true, false);
@@ -949,6 +994,12 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         CameraPoint point
     ) {
         Player player = session.player;
+        if (session.showPlayerCopy) {
+            if (isCameraChunkSent(player, point)) {
+                return true;
+            }
+            switchToHidden(session);
+        }
         Location current = player.getLocation();
         int chunkDeltaX = Math.abs(
             current.getChunk().getX() - chunkCoordinate(point.x)
@@ -987,6 +1038,120 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             return false;
         }
         return true;
+    }
+
+    static boolean isCameraChunkSent(Player player, CameraPoint point) {
+        return player.isChunkSent(
+            Chunk.getChunkKey(chunkCoordinate(point.x), chunkCoordinate(point.z))
+        );
+    }
+
+    private void switchToHidden(CameraSession session) {
+        session.showPlayerCopy = false;
+        removePlayerCopy(session);
+        session.player.sendMessage(
+            "PVE camera switched to hidden player mode to load distant chunks."
+        );
+    }
+
+    private void sendPlayerCopy(CameraSession session) {
+        Player player = session.player;
+        Location location = player.getLocation();
+        List<TextureProperty> textures = new ArrayList<>();
+        for (ProfileProperty property : player.getPlayerProfile().getProperties()) {
+            if (property.getName().equals("textures")) {
+                textures.add(new TextureProperty(
+                    property.getName(), property.getValue(), property.getSignature()
+                ));
+            }
+        }
+        UserProfile profile = new UserProfile(
+            session.copyUuid, player.getName(), textures
+        );
+        WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
+            new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(
+                profile, false, 0,
+                com.github.retrooper.packetevents.protocol.player.GameMode.SURVIVAL,
+                null, null
+            );
+        List<EntityData<?>> metadata = SpigotConversionUtil.getEntityMetadata(player);
+        List<Equipment> equipment = List.of(
+            new Equipment(EquipmentSlot.MAIN_HAND, SpigotConversionUtil.fromBukkitItemStack(
+                player.getInventory().getItemInMainHand()
+            )),
+            new Equipment(EquipmentSlot.OFF_HAND, SpigotConversionUtil.fromBukkitItemStack(
+                player.getInventory().getItemInOffHand()
+            )),
+            new Equipment(EquipmentSlot.HELMET, copyEquipmentItem(
+                player.getInventory().getHelmet()
+            )),
+            new Equipment(EquipmentSlot.CHEST_PLATE, copyEquipmentItem(
+                player.getInventory().getChestplate()
+            )),
+            new Equipment(EquipmentSlot.LEGGINGS, copyEquipmentItem(
+                player.getInventory().getLeggings()
+            )),
+            new Equipment(EquipmentSlot.BOOTS, copyEquipmentItem(
+                player.getInventory().getBoots()
+            ))
+        );
+        session.copyInfoAdded = true;
+        PacketEvents.getAPI().getPlayerManager().sendPacket(
+            player,
+            new WrapperPlayServerPlayerInfoUpdate(
+                EnumSet.of(
+                    WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_GAME_MODE,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED
+                ),
+                info
+            )
+        );
+        session.copySpawned = true;
+        PacketEvents.getAPI().getPlayerManager().sendPacket(
+            player,
+            new WrapperPlayServerSpawnEntity(
+                session.copyEntityId, Optional.of(session.copyUuid), EntityTypes.PLAYER,
+                new Vector3d(location.getX(), location.getY(), location.getZ()),
+                location.getPitch(), location.getYaw(), location.getYaw(), 0,
+                Optional.empty()
+            )
+        );
+        PacketEvents.getAPI().getPlayerManager().sendPacket(
+            player, new WrapperPlayServerEntityMetadata(session.copyEntityId, metadata)
+        );
+        PacketEvents.getAPI().getPlayerManager().sendPacket(
+            player, new WrapperPlayServerEntityEquipment(session.copyEntityId, equipment)
+        );
+        PacketEvents.getAPI().getPlayerManager().sendPacket(
+            player, new WrapperPlayServerEntityHeadLook(session.copyEntityId, location.getYaw())
+        );
+    }
+
+    private static com.github.retrooper.packetevents.protocol.item.ItemStack copyEquipmentItem(
+        org.bukkit.inventory.ItemStack item
+    ) {
+        return item == null
+            ? com.github.retrooper.packetevents.protocol.item.ItemStack.EMPTY
+            : SpigotConversionUtil.fromBukkitItemStack(item);
+    }
+
+    private void removePlayerCopy(CameraSession session) {
+        try {
+            if (session.copySpawned) {
+                session.copySpawned = false;
+                PacketEvents.getAPI().getPlayerManager().sendPacket(
+                    session.player, new WrapperPlayServerDestroyEntities(session.copyEntityId)
+                );
+            }
+        } finally {
+            if (session.copyInfoAdded) {
+                session.copyInfoAdded = false;
+                PacketEvents.getAPI().getPlayerManager().sendPacket(
+                    session.player, new WrapperPlayServerPlayerInfoRemove(session.copyUuid)
+                );
+            }
+        }
     }
 
     private void sendSpawnCamera(CameraSession session, CameraPoint point) {
@@ -1066,10 +1231,16 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                         );
                 }
             } finally {
-                if (restorePlayer) {
-                    session.playerState.restore(player);
-                } else {
-                    session.playerState.removeCameraTag(player);
+                try {
+                    if (sendPackets) {
+                        removePlayerCopy(session);
+                    }
+                } finally {
+                    if (restorePlayer) {
+                        session.playerState.restore(player);
+                    } else {
+                        session.playerState.removeCameraTag(player);
+                    }
                 }
             }
         }
@@ -1421,7 +1592,7 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                 + "| setpoint edit <name> <point#> <ticks|x|y|z|pitch|yaw|type|easing> <value> "
                 + "| pointlist <name> | pointreset <name> <point#> "
                 + "| pointdeleteall <name> | interpolateAlter <name> <point#> <type> "
-                + "| changeCamType <name> | play <name> <selector> | stop [selector]"
+                + "| changeCamType <name> | play <name> <selector> [visible|hidden] | stop [selector]"
         );
     }
 
@@ -1605,17 +1776,25 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                 : interpolationPoints.isEmpty();
         }
 
-        List<MotionSegment> playbackSegments() {
+        boolean hasPlayablePath() {
+            return type == CameraType.POLYNOMIAL
+                ? !polynomialSegments.isEmpty()
+                : interpolationPoints.size() >= 2;
+        }
+
+        List<MotionSegment> playbackSegments(Location origin) {
             if (type == CameraType.POLYNOMIAL) {
                 return new ArrayList<>(polynomialSegments);
             }
 
             List<MotionSegment> segments = new ArrayList<>();
             for (int i = 0; i + 1 < interpolationPoints.size(); i++) {
+                InterpolationPoint source = interpolationPoints.get(i);
+                InterpolationPoint destination = interpolationPoints.get(i + 1);
                 segments.add(
                     new InterpolationSegment(
-                        interpolationPoints.get(i),
-                        interpolationPoints.get(i + 1)
+                        source.resolve(origin),
+                        destination.resolve(origin)
                     )
                 );
             }
@@ -1634,12 +1813,27 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         private final long durationTicks;
         private final CameraInterpolation.Type interpolationType;
         private final int easingFactor;
+        private final boolean relativeX;
+        private final boolean relativeY;
+        private final boolean relativeZ;
 
         InterpolationPoint(
             CameraPoint location,
             long durationTicks,
             CameraInterpolation.Type interpolationType,
             int easingFactor
+        ) {
+            this(location, durationTicks, interpolationType, easingFactor, false, false, false);
+        }
+
+        private InterpolationPoint(
+            CameraPoint location,
+            long durationTicks,
+            CameraInterpolation.Type interpolationType,
+            int easingFactor,
+            boolean relativeX,
+            boolean relativeY,
+            boolean relativeZ
         ) {
             if (durationTicks < 0 || durationTicks > MAX_SEGMENT_TICKS) {
                 throw new IllegalArgumentException(
@@ -1675,6 +1869,9 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             this.durationTicks = durationTicks;
             this.interpolationType = interpolationType;
             this.easingFactor = easingFactor;
+            this.relativeX = relativeX;
+            this.relativeY = relativeY;
+            this.relativeZ = relativeZ;
         }
 
         InterpolationPoint withInterpolationType(
@@ -1684,7 +1881,10 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                 location,
                 durationTicks,
                 newType,
-                easingFactor
+                easingFactor,
+                relativeX,
+                relativeY,
+                relativeZ
             );
         }
 
@@ -1697,11 +1897,23 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             long ticks = durationTicks;
             CameraInterpolation.Type type = interpolationType;
             int easing = easingFactor;
+            boolean xRelative = relativeX;
+            boolean yRelative = relativeY;
+            boolean zRelative = relativeZ;
             switch (parameter.toLowerCase(Locale.ROOT)) {
                 case "ticks" -> ticks = parsePointDuration(value);
-                case "x" -> x = parseFiniteDouble(value, "x");
-                case "y" -> y = parseFiniteDouble(value, "y");
-                case "z" -> z = parseFiniteDouble(value, "z");
+                case "x" -> {
+                    xRelative = value.startsWith("~");
+                    x = parsePointCoordinate(value, "x");
+                }
+                case "y" -> {
+                    yRelative = value.startsWith("~");
+                    y = parsePointCoordinate(value, "y");
+                }
+                case "z" -> {
+                    zRelative = value.startsWith("~");
+                    z = parsePointCoordinate(value, "z");
+                }
                 case "pitch" -> pitch = parseFiniteDouble(value, "pitch");
                 case "yaw" -> yaw = parseFiniteDouble(value, "yaw");
                 case "type" -> type = CameraInterpolation.parseType(value);
@@ -1711,15 +1923,48 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                 );
             }
             return new InterpolationPoint(
-                validatedPointLocation(x, y, z, pitch, yaw), ticks, type, easing
+                validatedPointLocation(x, y, z, pitch, yaw),
+                ticks, type, easing, xRelative, yRelative, zRelative
+            );
+        }
+
+        private static double parsePointCoordinate(String value, String field) {
+            if (value.startsWith("~")) {
+                String offset = value.substring(1);
+                return offset.isEmpty() ? 0 : parseFiniteDouble(offset, field);
+            }
+            return parseFiniteDouble(value, field);
+        }
+
+        String formatCoordinate(String axis) {
+            return switch (axis) {
+                case "x" -> relativeX ? "~" + location.x : Double.toString(location.x);
+                case "y" -> relativeY ? "~" + location.y : Double.toString(location.y);
+                case "z" -> relativeZ ? "~" + location.z : Double.toString(location.z);
+                default -> throw new IllegalArgumentException("Invalid coordinate axis: " + axis);
+            };
+        }
+
+        InterpolationPoint resolve(Location origin) {
+            return new InterpolationPoint(
+                validatedPointLocation(
+                    location.x + (relativeX ? origin.getX() : 0),
+                    location.y + (relativeY ? origin.getY() : 0),
+                    location.z + (relativeZ ? origin.getZ() : 0),
+                    location.pitch,
+                    location.yaw
+                ),
+                durationTicks,
+                interpolationType,
+                easingFactor
             );
         }
 
         Map<String, Object> toMap() {
             Map<String, Object> values = new LinkedHashMap<>();
-            values.put("x", location.x);
-            values.put("y", location.y);
-            values.put("z", location.z);
+            values.put("x", relativeX ? formatCoordinate("x") : location.x);
+            values.put("y", relativeY ? formatCoordinate("y") : location.y);
+            values.put("z", relativeZ ? formatCoordinate("z") : location.z);
             values.put("pitch", location.pitch);
             values.put("yaw", location.yaw);
             values.put("ticksToNext", durationTicks);
@@ -1761,18 +2006,41 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
                 );
             }
 
+            Object x = requirePointCoordinate(values, "x", cameraName);
+            Object y = requirePointCoordinate(values, "y", cameraName);
+            Object z = requirePointCoordinate(values, "z", cameraName);
             return new InterpolationPoint(
                 new CameraPoint(
-                    requireCoordinate(values, "x", cameraName),
-                    requireCoordinate(values, "y", cameraName),
-                    requireCoordinate(values, "z", cameraName),
+                    coordinateValue(x, "x"),
+                    coordinateValue(y, "y"),
+                    coordinateValue(z, "z"),
                     (float) requireCoordinate(values, "pitch", cameraName),
                     wrapYaw(requireCoordinate(values, "yaw", cameraName))
                 ),
                 ticks.longValue(),
                 CameraInterpolation.parseType(interpolation),
-                easingFactor
+                easingFactor,
+                x instanceof String,
+                y instanceof String,
+                z instanceof String
             );
+        }
+
+        private static Object requirePointCoordinate(
+            Map<?, ?> values, String key, String cameraName
+        ) {
+            Object value = values.get(key);
+            if (value instanceof String text && text.startsWith("~")) {
+                parsePointCoordinate(text, key);
+                return text;
+            }
+            return requireCoordinate(values, key, cameraName);
+        }
+
+        private static double coordinateValue(Object value, String field) {
+            return value instanceof String text
+                ? parsePointCoordinate(text, field)
+                : ((Number) value).doubleValue();
         }
 
         private static double requireCoordinate(
@@ -1796,7 +2064,7 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         }
     }
 
-    private static final class InterpolationSegment implements MotionSegment {
+    static final class InterpolationSegment implements MotionSegment {
         private final InterpolationPoint source;
         private final InterpolationPoint destination;
 
@@ -1846,12 +2114,17 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
         private final PlayerState playerState;
         private final int entityId;
         private final UUID entityUuid = UUID.randomUUID();
+        private final int copyEntityId;
+        private final UUID copyUuid = UUID.randomUUID();
         private final World world;
         private int segmentIndex;
         private long segmentTick;
         private boolean stagingPlayer;
         private boolean cameraSpawned;
         private boolean cameraSelected;
+        private boolean showPlayerCopy;
+        private boolean copySpawned;
+        private boolean copyInfoAdded;
         private boolean finished;
         private boolean teleportWarningSent;
         private BukkitTask task;
@@ -1861,13 +2134,16 @@ public final class SnapshotPveCamera implements CommandExecutor, Listener {
             String cameraName,
             List<MotionSegment> segments,
             PlayerState playerState,
-            int entityId
+            int entityId,
+            boolean showPlayerCopy
         ) {
             this.player = player;
             this.cameraName = cameraName;
             this.segments = segments;
             this.playerState = playerState;
             this.entityId = entityId;
+            this.copyEntityId = showPlayerCopy ? NEXT_CAMERA_ENTITY_ID.getAndDecrement() : 0;
+            this.showPlayerCopy = showPlayerCopy;
             this.world = player.getWorld();
         }
     }

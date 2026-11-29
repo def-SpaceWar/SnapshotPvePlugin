@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -31,6 +34,7 @@ public class SnapshotPvePlugin extends JavaPlugin {
     // Handy shared handle for helpers that need the plugin instance
     public static SnapshotPvePlugin instance;
     private SnapshotPveCamera pveCamera;
+    private PveBossBars pveBossBars;
 
     // Fail loudly when a helper runs before plugin startup
     public static SnapshotPvePlugin getInstance() {
@@ -119,11 +123,22 @@ public class SnapshotPvePlugin extends JavaPlugin {
         ).setExecutor((sender, command, label, args) ->
             prologue.summon(sender, args)
         );
-        Objects.requireNonNull(
-            getCommand("pveparticlerectangularspiral"),
-            "pveparticlerectangularspiral command is missing from the plugin descriptor"
-        ).setExecutor((sender, command, label, args) ->
-            prologue.particleRectangularSpiral(sender, args)
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
+            event.registrar().register(
+                "pveparticlerectangularspiral",
+                "Create an ascending rectangular particle spiral.",
+                new BasicCommand() {
+                    @Override
+                    public void execute(CommandSourceStack source, String[] args) {
+                        prologue.particleRectangularSpiral(source, args);
+                    }
+
+                    @Override
+                    public String permission() {
+                        return "snapshotpve.particlespiral";
+                    }
+                }
+            )
         );
         Objects.requireNonNull(
             getCommand("pvewait"),
@@ -133,6 +148,20 @@ public class SnapshotPvePlugin extends JavaPlugin {
             getCommand("pveexecute"),
             "pveexecute command is missing from the plugin descriptor"
         ).setExecutor(new PveExecute(this));
+        Objects.requireNonNull(
+            getCommand("pveread"),
+            "pveread command is missing from the plugin descriptor"
+        ).setExecutor(new PveRead(this));
+        pveBossBars = new PveBossBars(this);
+        Objects.requireNonNull(
+            getCommand("pvestandardbossbar"),
+            "pvestandardbossbar command is missing from the plugin descriptor"
+        ).setExecutor(pveBossBars);
+        Objects.requireNonNull(
+            getCommand("pvetimerbossbar"),
+            "pvetimerbossbar command is missing from the plugin descriptor"
+        ).setExecutor(pveBossBars);
+        getServer().getPluginManager().registerEvents(pveBossBars, this);
         LobbyManager.registeredLobbies.add(new PveLobbyType());
     }
 
@@ -1035,6 +1064,9 @@ public class SnapshotPvePlugin extends JavaPlugin {
     public void onDisable() {
         if (pveCamera != null) {
             pveCamera.stopAll();
+        }
+        if (pveBossBars != null) {
+            pveBossBars.stopAll();
         }
         PveDialogue.clearPendingChoices();
         PvePrologue.clearEntityDialogue();

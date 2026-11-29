@@ -38,17 +38,21 @@ Interpolation cameras use numbered points and interpolate between consecutive po
 /pvecam setpoint dolly 2 60 12 76 35 0 90 sinusoidal 2
 /pvecam setpoint dolly 3 40 6 72 35 0 180 exponential 1
 /pvecam setpoint dolly 4 0 linear 0
+/pvecam setpoint dolly 4 0 ~ ~2 ~-5 0 180 linear 0
 /pvecam setpoint edit dolly 2 yaw 135
 /pvecam pointlist dolly
 /pvecam play dolly @a
+/pvecam play dolly @a visible
 ```
 
 `setpoint` syntax is `/pvecam setpoint <name> <point#> <ticks-to-next> [<x> <y> <z> <pitch> <yaw>] <linear|sinusoidal|exponential> <easing 0-4>`.
 Point numbers start at 1 and must be consecutive; setting an existing number replaces that point.
 Each point's duration, interpolation type, and easing factor control its segment to the next
 point. The final point has no outgoing segment, so its ticks-to-next value is ignored. A playable
-path needs at least two points. Coordinates are absolute and applied in each target's current
-world. If all five position and rotation values are omitted, the point captures the executing
+path needs at least two points. Coordinates are applied in each target's current world. For `x`,
+`y`, or `z`, use `~` or `~<offset>` to make that axis relative to each target player's position
+when playback begins. Absolute and relative axes can be mixed; pitch and yaw remain absolute.
+If all five position and rotation values are omitted, the point captures the executing
 player's current position and rotation, or the command block's position. This form requires a
 player or command-block sender; console must provide explicit coordinates. The easing argument
 is required in both forms; use `0` for the selected curve's default easing.
@@ -57,6 +61,10 @@ Use `/pvecam setpoint edit <name> <point#> <ticks|x|y|z|pitch|yaw|type|easing> <
 to change one parameter of an existing point without replacing its other settings. `ticks` is
 the duration to the next point, `type` accepts the interpolation types below, and `easing`
 accepts 0–4. The same position, rotation, and duration restrictions as `setpoint` apply.
+The same relative-coordinate syntax works when editing an axis, for example
+`/pvecam setpoint edit dolly 1 y ~2`.
+Each axis can be absolute or relative independently, and points retain these settings across
+restarts. The resolved position must remain inside the world border.
 
 `linear` uses a linear curve, `sinusoidal` uses a cosine ease-in/out curve, and `exponential`
 uses an exponential ease-in/out curve. Easing factor 0 uses that curve unchanged. Factors 1–4
@@ -82,8 +90,8 @@ a world name or a vanilla dimension name. `inPVELobby=true` selects players in t
 PVE lobby instance as the player or command block running the command; run it from that lobby.
 `inPVELobby=false` selects players outside all managed PVE lobbies.
 
-Playback switches selected players to spectator mode and uses a client-side camera marker. The
-player is moved only when the camera is more than one chunk away, to keep camera-area chunks
+Playback switches selected players to spectator mode and uses a client-side camera marker. In
+hidden mode, the player is moved only when the camera is more than one chunk away, to keep camera-area chunks
 streaming; normal player movement and external teleports are blocked during playback. The
 player receives the scoreboard tag `pveCam` while the camera is active; the plugin removes that
 tag when playback ends if it added it. Camera chunk-staging and player-restoration teleports are
@@ -92,6 +100,48 @@ is reset and the player's saved location, game mode, flight state, fall distance
 are restored. With no selector, a player stops their own camera; console or a command block
 stops all active cameras. `stop` also accepts the same selector syntax. The command requires
 `snapshotpve.camera` (operators by default).
+
+Add `visible` to `play` to show each viewer a stationary, client-side copy of themselves at
+their starting position, with their skin and equipment. The real player remains in spectator
+mode and cannot move during playback. `hidden` is the default and may also be specified
+explicitly. If the camera reaches a chunk not yet sent to the player, visible playback switches
+to hidden mode for the rest of that session, removes the copy, and stages the player as usual.
+This copy is only visible to its own viewer and is removed when playback ends.
+
+### PVE boss bars
+
+```text
+/pvestandardbossbar RED SEGMENTED_10 GOLD BOLD Hunters remaining
+/pvestandardbossbar add PURPLE SOLID WHITE NONE More hunters
+/pvetimerbossbar 1200 down BLUE SOLID WHITE NONE Time remaining
+/pvetimerbossbar add 600 up GREEN SOLID WHITE NONE Time elapsed
+/pvetimerbossbar 600 up GREEN SEGMENTED_20 YELLOW BOLD world=pvelobby0 Time elapsed
+```
+
+`/pvestandardbossbar [add] <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>`
+captures the living entities currently on the `hunter` team in the sender's world, or the world
+specified by `world=`. The title shows remaining/initial hunters and the bar decreases when those captured entities
+die. Later spawns are not counted; removing, unloading, or changing the team of a captured entity
+does not count as a death. If no hunters are present, no bar is created. The bar disappears when
+all captured hunters have died.
+
+`/pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>`
+shows elapsed or remaining time as minutes:seconds and fills or drains over the specified duration
+(1–2,147,483,647 ticks). The bar disappears when that duration elapses. Remaining time is rounded
+up to the next second; elapsed time is rounded down.
+
+Bar colors are `PINK`, `BLUE`, `RED`, `GREEN`, `YELLOW`, `PURPLE`, and `WHITE`; styles are
+`SOLID`, `SEGMENTED_6`, `SEGMENTED_10`, `SEGMENTED_12`, and `SEGMENTED_20`. Text color accepts
+Minecraft's named colors, and text style accepts `NONE`, `BOLD`, `ITALIC`, `UNDERLINED`,
+`STRIKETHROUGH`, or `OBFUSCATED` (`UNDERLINE` and `MAGIC` also work). Titles may contain spaces.
+
+Both bars work in any loaded world. They are shown to players in the selected world, including
+later arrivals, and removed from players who leave it. Add `add` immediately after either command
+name to keep existing bars and display another. Without `add`, the new bar replaces all bars of
+the same type in that world; bars of the other type are unaffected. Bars are also removed
+when their world unloads or the plugin stops. By default, the sender's player, entity, or
+command-block world is selected; use `world=<world>` before the title when running from console
+or to select another loaded world. Both commands require `snapshotpve.bossbar` (operators by default).
 
 ### Delayed commands and Minecraft functions
 
@@ -110,6 +160,22 @@ command sender rather than elevating to console, so the sender must also have pe
 the requested command. The delay must be a whole number from 0 to 2,147,483,647; zero runs on the
 next scheduler tick. Pending work is cancelled if the plugin is disabled or the server stops.
 Requires `snapshotpve.wait` (operators by default).
+
+### Execute based on a lectern page
+
+```text
+/pveread 10 64 20 if page matches 1 run say The book is on page one
+/pveread ~1 ~ ~ unless page matches 2.. run setblock ~ ~1 ~ minecraft:redstone_block
+/pveread 10 64 20 if page matches 2..4 run function my_datapack:open_gate
+```
+
+`/pveread <x> <y> <z> <if|unless> page matches <page|range> run <command...>` checks the
+lectern in the sender's world. Coordinates may be absolute or `~`-relative to a player, entity,
+or command block; a sender without a location is not supported. Pages use the numbers displayed
+in the book, starting at 1. Ranges are inclusive: `2`, `2..`, `..4`, and `2..4` are supported.
+An absent lectern or book is an error, not an `unless` match. The command after `run` executes
+once as the original sender, who must also have permission to run it. A repeating command block
+checks and potentially runs it every tick. Requires `snapshotpve.read` (operators by default).
 
 ### Execute based on an entity tag
 
@@ -131,12 +197,15 @@ Requires `snapshotpve.execute`.
 ```text
 /pveparticlerectangularspiral <particle> <x> <y> <z> <width> <length> <horizontalStep> <yStep> <height> <intervalTicks> [sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]
 /pveparticlerectangularspiral minecraft:flame ~ ~ ~ 4 6 0.25 0.1 15 1
+/execute as @a[tag=playingPVE,distance=0..] at @s run pveparticlerectangularspiral flame ~ ~ ~ 4 6 0.25 0.1 15 1
 /pveparticlerectangularspiral flame 100 64 -30 4 6 0.25 0.1 15 2 BLOCK_NOTE_BLOCK_PLING @a[tag=playingPVE]
 /pveparticlerectangularspiral dust ~ ~ ~ 4 6 0.25 0.1 15 2 color=FF6600
 /pveparticlerectangularspiral dust ~ ~ ~ 4 6 0.25 0.1 15 2 color=FF6600 angle=5
 ```
 
-Coordinates specify the center of the base in the sender's world, and support `~` offsets.
+Coordinates specify the center of the base in the command's execution world, and support `~`
+offsets from its execution position. With `execute as ... at @s`, each spiral starts at the
+selected entity's position when the command runs; it does not follow that entity afterward.
 Width is along X and length along Z. Each interval emits a complete ring starting at a randomly
 chosen corner, with particles spaced no more than `horizontalStep` blocks apart along each side.
 The first ring appears one `yStep` above the base, and subsequent rings rise by `yStep`.

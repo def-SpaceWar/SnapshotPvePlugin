@@ -10,14 +10,22 @@ commands:
     description: Execute a command with optional PVE filtering.
     usage: /pveexecute <if|unless> tag=<scoreboard-tag> run <command...> OR /pveexecute [if|unless] [inLobby=true|false] [@selector] run <command...>
     permission: snapshotpve.execute
+  pveread:
+    description: Run a command when a lectern page matches a condition.
+    usage: /pveread <x> <y> <z> <if|unless> page matches <page|range> run <command...>
+    permission: snapshotpve.read
+  pvestandardbossbar:
+    description: Display a hunter progress bar for a world.
+    usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>
+    permission: snapshotpve.bossbar
+  pvetimerbossbar:
+    description: Display a timed progress bar for a world.
+    usage: /pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>
+    permission: snapshotpve.bossbar
   pvewait:
     description: Run a function or command after a delay.
     usage: /pvewait <delayTicks> <function|#function_tag> OR /pvewait <delayTicks> run <command...>
     permission: snapshotpve.wait
-  pveparticlerectangularspiral:
-    description: Create an ascending rectangular particle spiral.
-    usage: /pveparticlerectangularspiral <particle> <x> <y> <z> <width> <length> <horizontalStep> <yStep> <height> <intervalTicks> [sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]
-    permission: snapshotpve.particlespiral
   pvecheckpoint:
     description: Broadcast a styled prompt with default Yes/No choices or customizable options.
     usage: >-
@@ -72,6 +80,12 @@ commands:
 permissions:
   snapshotpve.execute:
     description: Allows executing commands with PVE filtering.
+    default: op
+  snapshotpve.read:
+    description: Allows running commands based on lectern pages.
+    default: op
+  snapshotpve.bossbar:
+    description: Allows creating PVE boss bars.
     default: op
   snapshotpve.wait:
     description: Allows scheduling commands and Minecraft functions.
