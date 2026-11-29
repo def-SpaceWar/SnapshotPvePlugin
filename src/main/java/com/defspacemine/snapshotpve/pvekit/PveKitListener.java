@@ -265,7 +265,7 @@ public final class PveKitListener implements Listener {
         }
 
         List<PveKit> kits = new ArrayList<>(kitRegistry.values());
-        kits.sort(Comparator.comparing(PveKit::getDisplayName));
+        // kits.sort(Comparator.comparing(PveKit::getDisplayName));
 
         Gui gui = Gui.gui()
             .title(Component.text("Available PVE Kits"))
