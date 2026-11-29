@@ -52,7 +52,7 @@ public final class Gladiator extends PveKit {
         super(
             "gladiator",
             "Gladiator",
-            "Empowers allies and heals itself during battle."
+            "Strengthen yourself and allies with decent recovery in combat."
         );
     }
 
