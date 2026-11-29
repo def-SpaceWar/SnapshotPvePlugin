@@ -31,9 +31,8 @@ import org.bukkit.util.Vector;
 
 public final class Spearman extends PveKit {
 
-    // TODO: point these at the Spearman kit shulker in the template world.
     private static final String SHULKER_WORLD = "template_pve";
-    private static final int SHULKER_X = 10;
+    private static final int SHULKER_X = -2;
     private static final int SHULKER_Y = 65;
     private static final int SHULKER_Z = 4;
 
