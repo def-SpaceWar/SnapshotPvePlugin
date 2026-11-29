@@ -3,11 +3,65 @@ package com.defspacemine.snapshotpve;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import java.lang.reflect.Proxy;
 import org.bukkit.Color;
+import org.bukkit.Location;
+import org.bukkit.World;
 import org.junit.jupiter.api.Test;
 
 class RectangularSpiralTest {
+    @Test
+    void coordinatesUseExecutePositionAndWorldForEachInvocation() {
+        World firstWorld = (World) Proxy.newProxyInstance(World.class.getClassLoader(),
+            new Class<?>[] {World.class}, (proxy, method, args) -> {
+                throw new AssertionError("Unexpected world method: " + method.getName());
+            });
+        World secondWorld = (World) Proxy.newProxyInstance(World.class.getClassLoader(),
+            new Class<?>[] {World.class}, (proxy, method, args) -> {
+                throw new AssertionError("Unexpected world method: " + method.getName());
+            });
+        String[] args = {"flame", "~", "~2.5", "~-3"};
+        Location first = PvePrologue.spiralCenter(
+            sourceAt(new Location(firstWorld, 10.5, 64, -20)), args
+        );
+        Location second = PvePrologue.spiralCenter(
+            sourceAt(new Location(secondWorld, -5, 70, 40)), args
+        );
+        assertSame(firstWorld, first.getWorld());
+        assertEquals(10.5, first.getX());
+        assertEquals(66.5, first.getY());
+        assertEquals(-23, first.getZ());
+        assertSame(secondWorld, second.getWorld());
+        assertEquals(-5, second.getX());
+        assertEquals(72.5, second.getY());
+        assertEquals(37, second.getZ());
+        Location mixed = PvePrologue.spiralCenter(
+            sourceAt(new Location(firstWorld, 10, 64, 20)),
+            new String[] {"flame", "4", "~", "-8"}
+        );
+        assertEquals(4, mixed.getX());
+        assertEquals(64, mixed.getY());
+        assertEquals(-8, mixed.getZ());
+        assertThrows(IllegalArgumentException.class, () -> PvePrologue.spiralCenter(
+            sourceAt(new Location(null, 0, 0, 0)), args
+        ));
+    }
+
+    private static CommandSourceStack sourceAt(Location location) {
+        return (CommandSourceStack) Proxy.newProxyInstance(
+            CommandSourceStack.class.getClassLoader(), new Class<?>[] {CommandSourceStack.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("getLocation")) {
+                    return location.clone();
+                }
+                throw new AssertionError("Unexpected execution context method: " + method.getName());
+            }
+        );
+    }
+
     @Test
     void countsStepsWithoutFloatingPointRoundingErrors() {
         assertEquals(150, PvePrologue.spiralStepCount("15", "0.1"));

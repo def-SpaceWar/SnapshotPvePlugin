@@ -1,5 +1,9 @@
 package com.defspacemine.snapshotpve;
 
+import com.mojang.brigadier.StringReader;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.HashMap;
@@ -124,7 +128,8 @@ public final class PvePrologue implements Listener {
     private static final int MAX_SPIRAL_RING_PARTICLES = 1024;
     private static final double SPIRAL_PARTICLE_SPEED = 0.15;
 
-    public boolean particleRectangularSpiral(CommandSender sender, String[] args) {
+    public boolean particleRectangularSpiral(CommandSourceStack source, String[] args) {
+        CommandSender sender = source.getSender();
         if (!sender.hasPermission("snapshotpve.particlespiral")) {
             sender.sendMessage("You do not have permission to create particle spirals.");
             return true;
@@ -135,12 +140,6 @@ public final class PvePrologue implements Listener {
                 "<width> <length> <horizontalStep> <yStep> <height> <intervalTicks> " +
                 "[sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]"
             );
-            return true;
-        }
-
-        Location origin = getSenderLocation(sender);
-        if (origin == null || origin.getWorld() == null) {
-            sender.sendMessage("Run this command as a player, entity, or command block so its world is known.");
             return true;
         }
 
@@ -156,12 +155,7 @@ public final class PvePrologue implements Listener {
                     "This particle requires extra data and is not supported: " + args[0]
                 );
             }
-            Location center = new Location(
-                origin.getWorld(),
-                parseCoordinate(args[1], "x", origin.getX()),
-                parseCoordinate(args[2], "y", origin.getY()),
-                parseCoordinate(args[3], "z", origin.getZ())
-            );
+            Location center = spiralCenter(source, args);
             double width = positiveFinite(args[4], "width");
             double length = positiveFinite(args[5], "length");
             double horizontalStep = positiveFinite(args[6], "horizontalStep");
@@ -235,7 +229,12 @@ public final class PvePrologue implements Listener {
                 if (!selector.startsWith("@")) {
                     throw new IllegalArgumentException("soundTargetSelector must be a Minecraft selector.");
                 }
-                soundTargets = Bukkit.selectEntities(sender, selector).stream()
+                StringReader reader = new StringReader(selector);
+                var resolver = ArgumentTypes.entities().parse(reader);
+                if (reader.canRead()) {
+                    throw new IllegalArgumentException("Invalid sound target selector: " + selector);
+                }
+                soundTargets = resolver.resolve(source).stream()
                     .filter(Player.class::isInstance)
                     .map(Entity::getUniqueId)
                     .toList();
@@ -297,10 +296,23 @@ public final class PvePrologue implements Listener {
                     }
                 }
             }.runTaskTimer(JavaPlugin.getProvidingPlugin(PvePrologue.class), 0L, interval);
-        } catch (IllegalArgumentException exception) {
+        } catch (CommandSyntaxException | IllegalArgumentException exception) {
             sender.sendMessage(Component.text(exception.getMessage(), NamedTextColor.RED));
         }
         return true;
+    }
+
+    static Location spiralCenter(CommandSourceStack source, String[] args) {
+        Location origin = source.getLocation();
+        if (origin == null || origin.getWorld() == null) {
+            throw new IllegalArgumentException("The command execution world is not available.");
+        }
+        return new Location(
+            origin.getWorld(),
+            parseCoordinate(args[1], "x", origin.getX()),
+            parseCoordinate(args[2], "y", origin.getY()),
+            parseCoordinate(args[3], "z", origin.getZ())
+        );
     }
 
     private static double positiveFinite(String value, String name) {
@@ -1768,7 +1780,7 @@ public final class PvePrologue implements Listener {
         };
     }
 
-    private static Location getSenderLocation(CommandSender sender) {
+    static Location getSenderLocation(CommandSender sender) {
         if (sender instanceof Player player) {
             return player.getLocation();
         }
@@ -1781,7 +1793,7 @@ public final class PvePrologue implements Listener {
         return null;
     }
 
-    private static double parseCoordinate(
+    static double parseCoordinate(
         String value,
         String axis,
         double senderCoordinate

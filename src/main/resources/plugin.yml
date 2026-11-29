@@ -21,10 +21,18 @@ commands:
     description: Execute a command across PVE lobbies with optional filtering.
     usage: /pveexecute <if|unless> tag=<scoreboard-tag> run <command...> OR /pveexecute [if|unless] [inLobby=true|false] [@selector] run <command...>
     permission: snapshotpve.execute
-  pveparticlerectangularspiral:
-    description: Create an ascending rectangular particle spiral.
-    usage: /pveparticlerectangularspiral <particle> <x> <y> <z> <width> <length> <horizontalStep> <yStep> <height> <intervalTicks> [sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]
-    permission: snapshotpve.particlespiral
+  pveread:
+    description: Run a command when a lectern page matches a condition.
+    usage: /pveread <x> <y> <z> <if|unless> page matches <page|range> run <command...>
+    permission: snapshotpve.read
+  pvestandardbossbar:
+    description: Display a hunter progress bar for a world.
+    usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>
+    permission: snapshotpve.bossbar
+  pvetimerbossbar:
+    description: Display a timed progress bar for a world.
+    usage: /pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>
+    permission: snapshotpve.bossbar
   pvecheckpoint:
     description: Broadcast a styled prompt with default Yes/No choices or customizable options.
     usage: >-
@@ -91,6 +99,12 @@ permissions:
     default: op
   snapshotpve.execute:
     description: Allows executing commands across PVE lobbies.
+    default: op
+  snapshotpve.read:
+    description: Allows running commands based on lectern pages.
+    default: op
+  snapshotpve.bossbar:
+    description: Allows creating PVE boss bars.
     default: op
   snapshotpve.particlespiral:
     description: Allows creating rectangular particle spirals.

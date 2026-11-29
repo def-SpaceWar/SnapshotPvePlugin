@@ -1,0 +1,410 @@
+package com.defspacemine.snapshotpve;
+
+import com.defspacemine.snapshotpvp.SnapshotPvpPlugin;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import org.bukkit.ChatColor;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.boss.BarColor;
+import org.bukkit.boss.BarStyle;
+import org.bukkit.boss.BossBar;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.scheduler.BukkitTask;
+
+final class PveBossBars implements CommandExecutor, Listener {
+    private static final String STANDARD_USAGE =
+        "Usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> "
+            + "<text-style|NONE> [world=<world>] <title...>";
+    private static final String TIMER_USAGE =
+        "Usage: /pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> "
+            + "<text-color> <text-style|NONE> [world=<world>] <title...>";
+
+    private final Plugin plugin;
+    private final Predicate<Entity> isHunter;
+    private final Map<World, List<HunterBar>> hunterBars = new LinkedHashMap<>();
+    private final Map<World, List<TimerBar>> timerBars = new LinkedHashMap<>();
+    private BukkitTask ticker;
+
+    PveBossBars(Plugin plugin) {
+        this(plugin, entity -> {
+            var team = SnapshotPvpPlugin.getTeamG(entity);
+            return team != null && team.getName().equals("hunter");
+        });
+    }
+
+    PveBossBars(Plugin plugin, Predicate<Entity> isHunter) {
+        this.plugin = plugin;
+        this.isHunter = isHunter;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (!sender.hasPermission("snapshotpve.bossbar")) {
+            sender.sendMessage("You do not have permission to create PVE boss bars.");
+            return true;
+        }
+        boolean timer = command.getName().equalsIgnoreCase("pvetimerbossbar");
+        boolean add = args.length > 0 && args[0].equalsIgnoreCase("add");
+        int commandOffset = add ? 1 : 0;
+        int settingsOffset = commandOffset + (timer ? 2 : 0);
+        if (args.length < settingsOffset + 5) {
+            sender.sendMessage(timer ? TIMER_USAGE : STANDARD_USAGE);
+            return true;
+        }
+
+        try {
+            long duration = timer ? parseDuration(args[commandOffset]) : 0;
+            boolean countUp = timer && parseDirection(args[commandOffset + 1]);
+            Settings settings = parseSettings(args, settingsOffset);
+            World world = resolveWorld(sender, settings.worldName());
+            if (timer) {
+                BossBar bar = createBar(settings);
+                TimerBar session = new TimerBar(bar, settings.title(), duration, countUp);
+                startBar(timerBars, world, session, add);
+                session.syncPlayers(world.getPlayers());
+            } else {
+                Set<UUID> hunters = findHunters(world, isHunter);
+                if (hunters.isEmpty()) {
+                    sender.sendMessage("There are no living hunters in the selected world.");
+                    return true;
+                }
+                BossBar bar = createBar(settings);
+                HunterBar session = new HunterBar(bar, settings.title(), hunters);
+                startBar(hunterBars, world, session, add);
+                session.syncPlayers(world.getPlayers());
+            }
+            ensureTicker();
+        } catch (IllegalArgumentException exception) {
+            sender.sendMessage("PVE boss bar error: " + exception.getMessage());
+        }
+        return true;
+    }
+
+    private BossBar createBar(Settings settings) {
+        BossBar bar = plugin.getServer().createBossBar(
+            settings.title(), settings.color(), settings.style()
+        );
+        bar.setVisible(true);
+        return bar;
+    }
+
+    static long parseDuration(String input) {
+        try {
+            long ticks = Long.parseLong(input);
+            if (ticks >= 1 && ticks <= Integer.MAX_VALUE) {
+                return ticks;
+            }
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Duration must be a whole number of ticks.", exception);
+        }
+        throw new IllegalArgumentException("Duration must be from 1 to 2147483647 ticks.");
+    }
+
+    static boolean parseDirection(String input) {
+        return switch (input.toLowerCase(Locale.ROOT)) {
+            case "up" -> true;
+            case "down" -> false;
+            default -> throw new IllegalArgumentException("Direction must be up or down.");
+        };
+    }
+
+    static Settings parseSettings(String[] args, int offset) {
+        BarColor color;
+        BarStyle style;
+        ChatColor textColor;
+        ChatColor textStyle = null;
+        try {
+            color = BarColor.valueOf(args[offset].toUpperCase(Locale.ROOT));
+            style = BarStyle.valueOf(args[offset + 1].toUpperCase(Locale.ROOT));
+            textColor = ChatColor.valueOf(args[offset + 2].toUpperCase(Locale.ROOT));
+            if (!args[offset + 3].equalsIgnoreCase("none")) {
+                String styleName = args[offset + 3].toUpperCase(Locale.ROOT);
+                textStyle = switch (styleName) {
+                    case "UNDERLINED" -> ChatColor.UNDERLINE;
+                    case "OBFUSCATED" -> ChatColor.MAGIC;
+                    default -> ChatColor.valueOf(styleName);
+                };
+            }
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException("Invalid bar color, bar style, text color, or text style.", exception);
+        }
+        if (!textColor.isColor() || (textStyle != null && !textStyle.isFormat())) {
+            throw new IllegalArgumentException("Choose a text color and a text style or NONE.");
+        }
+        int titleIndex = offset + 4;
+        String worldName = null;
+        if (args[titleIndex].regionMatches(true, 0, "world=", 0, 6)) {
+            worldName = args[titleIndex].substring(6);
+            if (worldName.isBlank()) {
+                throw new IllegalArgumentException("Provide a world name after world=.");
+            }
+            titleIndex++;
+        }
+        if (titleIndex >= args.length) {
+            throw new IllegalArgumentException("Provide a boss bar title.");
+        }
+        String title = String.join(" ", Arrays.copyOfRange(args, titleIndex, args.length)).trim();
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("Provide a boss bar title.");
+        }
+        return new Settings(
+            color, style, textColor.toString() + (textStyle == null ? "" : textStyle) + title,
+            worldName
+        );
+    }
+
+    World resolveWorld(CommandSender sender, String worldName) {
+        World world;
+        if (worldName != null) {
+            world = plugin.getServer().getWorld(worldName);
+            if (world == null) {
+                throw new IllegalArgumentException("That world is not loaded.");
+            }
+        } else {
+            Location origin = PvePrologue.getSenderLocation(sender);
+            if (origin == null || origin.getWorld() == null) {
+                throw new IllegalArgumentException("Specify world=<world> without a sender location.");
+            }
+            world = origin.getWorld();
+        }
+        return world;
+    }
+
+    static Set<UUID> findHunters(World world, Predicate<Entity> isHunter) {
+        Set<UUID> hunters = new HashSet<>();
+        for (Entity entity : world.getEntities()) {
+            if (entity instanceof LivingEntity living && !living.isDead() && isHunter.test(entity)) {
+                hunters.add(entity.getUniqueId());
+            }
+        }
+        return hunters;
+    }
+
+    static <K, T extends BarSession> void startBar(
+        Map<K, List<T>> sessions,
+        K world,
+        T session,
+        boolean add
+    ) {
+        List<T> active = sessions.computeIfAbsent(world, ignored -> new ArrayList<>());
+        if (!add) {
+            active.forEach(BarSession::close);
+            active.clear();
+        }
+        active.add(session);
+    }
+
+    private void ensureTicker() {
+        if (ticker == null) {
+            ticker = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 1L, 1L);
+        }
+    }
+
+    void tick() {
+        tickSessions(hunterBars);
+        tickSessions(timerBars);
+        stopTickerIfIdle();
+    }
+
+    private static <T extends BarSession> void tickSessions(
+        Map<World, List<T>> sessions
+    ) {
+        Iterator<Map.Entry<World, List<T>>> iterator = sessions.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<World, List<T>> entry = iterator.next();
+            List<Player> players = entry.getKey().getPlayers();
+            Iterator<T> active = entry.getValue().iterator();
+            while (active.hasNext()) {
+                T session = active.next();
+                session.syncPlayers(players);
+                session.tick();
+                if (session.closed()) {
+                    active.remove();
+                }
+            }
+            if (entry.getValue().isEmpty()) {
+                iterator.remove();
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityDeath(EntityDeathEvent event) {
+        UUID entityId = event.getEntity().getUniqueId();
+        Iterator<List<HunterBar>> iterator = hunterBars.values().iterator();
+        while (iterator.hasNext()) {
+            List<HunterBar> sessions = iterator.next();
+            Iterator<HunterBar> active = sessions.iterator();
+            while (active.hasNext()) {
+                HunterBar session = active.next();
+                session.onDeath(entityId);
+                if (session.closed()) {
+                    active.remove();
+                }
+            }
+            if (sessions.isEmpty()) {
+                iterator.remove();
+            }
+        }
+        stopTickerIfIdle();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorldUnload(WorldUnloadEvent event) {
+        World world = event.getWorld();
+        List<HunterBar> hunters = hunterBars.remove(world);
+        List<TimerBar> timers = timerBars.remove(world);
+        if (hunters != null) {
+            hunters.forEach(BarSession::close);
+        }
+        if (timers != null) {
+            timers.forEach(BarSession::close);
+        }
+        stopTickerIfIdle();
+    }
+
+    void stopAll() {
+        hunterBars.values().forEach(sessions -> sessions.forEach(BarSession::close));
+        timerBars.values().forEach(sessions -> sessions.forEach(BarSession::close));
+        hunterBars.clear();
+        timerBars.clear();
+        stopTickerIfIdle();
+    }
+
+    private void stopTickerIfIdle() {
+        if (ticker != null && hunterBars.isEmpty() && timerBars.isEmpty()) {
+            ticker.cancel();
+            ticker = null;
+        }
+    }
+
+    record Settings(BarColor color, BarStyle style, String title, String worldName) {}
+
+    abstract static class BarSession {
+        final BossBar bar;
+        final String title;
+        private boolean closed;
+
+        BarSession(BossBar bar, String title) {
+            this.bar = bar;
+            this.title = title;
+        }
+
+        void syncPlayers(List<Player> players) {
+            Set<Player> desired = new HashSet<>(players);
+            for (Player player : new ArrayList<>(bar.getPlayers())) {
+                if (!desired.contains(player)) {
+                    bar.removePlayer(player);
+                }
+            }
+            Set<Player> existing = new HashSet<>(bar.getPlayers());
+            for (Player player : desired) {
+                if (!existing.contains(player)) {
+                    bar.addPlayer(player);
+                }
+            }
+        }
+
+        void tick() {}
+
+        boolean closed() {
+            return closed;
+        }
+
+        void close() {
+            if (!closed) {
+                closed = true;
+                bar.removeAll();
+            }
+        }
+    }
+
+    static final class HunterBar extends BarSession {
+        private final Set<UUID> remaining;
+        private final int total;
+
+        HunterBar(BossBar bar, String title, Set<UUID> hunters) {
+            super(bar, title);
+            if (hunters.isEmpty()) {
+                throw new IllegalArgumentException("A hunter bar needs at least one hunter.");
+            }
+            this.remaining = new HashSet<>(hunters);
+            this.total = remaining.size();
+            update();
+        }
+
+        void onDeath(UUID entityId) {
+            if (!closed() && remaining.remove(entityId)) {
+                if (remaining.isEmpty()) {
+                    close();
+                } else {
+                    update();
+                }
+            }
+        }
+
+        private void update() {
+            bar.setTitle(title + " (" + remaining.size() + "/" + total + ")");
+            bar.setProgress((double) remaining.size() / total);
+        }
+    }
+
+    static final class TimerBar extends BarSession {
+        private final long duration;
+        private final boolean countUp;
+        private long elapsed;
+
+        TimerBar(BossBar bar, String title, long duration, boolean countUp) {
+            super(bar, title);
+            if (duration < 1) {
+                throw new IllegalArgumentException("Timer duration must be positive.");
+            }
+            this.duration = duration;
+            this.countUp = countUp;
+            update();
+        }
+
+        @Override
+        void tick() {
+            if (closed()) {
+                return;
+            }
+            elapsed++;
+            if (elapsed >= duration) {
+                close();
+            } else {
+                update();
+            }
+        }
+
+        private void update() {
+            long ticks = countUp ? elapsed : duration - elapsed;
+            long seconds = countUp ? ticks / 20 : (ticks + 19) / 20;
+            String clock = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+            bar.setTitle(title + " (" + clock + ")");
+            double progress = (double) elapsed / duration;
+            bar.setProgress(countUp ? progress : 1 - progress);
+        }
+    }
+}
