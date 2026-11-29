@@ -22,6 +22,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -37,6 +38,8 @@ import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.world.WorldLoadEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.scoreboard.Objective;
 import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.util.BoundingBox;
@@ -100,7 +103,8 @@ public class PveLobbyType extends LobbyType {
             1,
             new Location(null, -429.5, -11, -168.5, -180, 0),
             BlockVector3.at(-509, -19, -313),
-            BlockVector3.at(-369, 65, -114)
+            BlockVector3.at(-369, 65, -114),
+            BlockVector3.at(-443, -11, -262)
         );
 
         // Dimension containing this level's playable area
@@ -112,6 +116,9 @@ public class PveLobbyType extends LobbyType {
         // Opposite corners of the level map
         public final BlockVector3 min;
         public final BlockVector3 max;
+        // Redstone block placed once the level is loaded to run its command
+        // blocks and start the level sequence; null if the level has none
+        private final BlockVector3 startBlock;
 
         // Keep level metadata together in the enum entry
         private CurrentLevel(
@@ -119,13 +126,15 @@ public class PveLobbyType extends LobbyType {
             int levelNumber,
             Location spawnPoint,
             BlockVector3 min,
-            BlockVector3 max
+            BlockVector3 max,
+            BlockVector3 startBlock
         ) {
             this.world = world;
             this.levelNumber = levelNumber;
             this.spawnPoint = spawnPoint;
             this.min = min;
             this.max = max;
+            this.startBlock = startBlock;
         }
 
         // Find a configured level by its number
@@ -175,10 +184,33 @@ public class PveLobbyType extends LobbyType {
             // Copy the level bounds, then gather the lobby players at its spawn
             GameMapUtil.cloneMap(srcWorld, min, max, destWorld, min);
             Location spawn = getSpawnPoint(destWorld);
-            for (Player player : lobby.getPlayers()) {
+            for (Player player : lobby.getLobbyPlayers()) {
                 player.teleport(spawn);
             }
             return true;
+        }
+
+        /**
+         * Places the level's start redstone block, if it has one. The spot is set
+         * to air first (no physics) so the redstone block placement always counts
+         * as a change, then placed with physics so the neighbouring command blocks
+         * get their block update.
+         */
+        public void placeStartBlock(PveLobbyInstance lobby) {
+            if (startBlock == null) {
+                return;
+            }
+            World destWorld = lobby.getWorldType(world);
+            if (destWorld == null) {
+                return;
+            }
+            Block block = destWorld.getBlockAt(
+                startBlock.getBlockX(),
+                startBlock.getBlockY(),
+                startBlock.getBlockZ()
+            );
+            block.setType(Material.AIR, false);
+            block.setType(Material.REDSTONE_BLOCK, true);
         }
 
         /** This level's map cleared from the lobby world */
@@ -220,6 +252,17 @@ public class PveLobbyType extends LobbyType {
         boolean destroyed;
         // Game ended after a death
         boolean gameOver = false;
+        // Inventories saved at the current checkpoint, restored when the group continues
+        private final Map<UUID, ItemStack[]> checkpointInventories =
+            new HashMap<>();
+        // A checkpoint has been saved for the current level
+        boolean checkpointSaved;
+        // Level start is waiting for every player to pick a kit
+        boolean awaitingKits;
+        // The group declined to continue; getPlayers() reports null so the lobby restarts
+        boolean gaveUp;
+        // Respawn callbacks still scheduled, so the lobby isn't torn down under them
+        private int pendingRespawnTasks;
 
         // Wire world tracking, config, events, and scoreboard hooks
         public PveLobbyInstance(World world) {
@@ -291,6 +334,8 @@ public class PveLobbyType extends LobbyType {
         /** Old map unloaded and next level saved; startLevel() places it */
         void switchLevel(CurrentLevel next) {
             unloadLevel();
+            checkpointInventories.clear();
+            checkpointSaved = false;
             currentLevel = next;
             SnapshotPvePlugin plugin = SnapshotPvePlugin.getInstance();
             plugin
@@ -299,15 +344,47 @@ public class PveLobbyType extends LobbyType {
             plugin.saveConfig();
         }
 
-        /** Selected map copied in, unless already active */
+        /**
+         * Starts the selected level. The first start waits until every player has
+         * picked a kit, saves their inventories as the checkpoint, then copies the
+         * map in. While waiting for kits this returns false and onTick retries
+         * automatically. Reloads after a death skip straight to loading the map.
+         */
         public boolean startLevel() {
             if (levelLoaded) {
                 return false;
             }
+            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
+                .getPveKitListener();
+
+            if (!checkpointSaved) {
+                List<Player> needKit = playersNeedingKit();
+                if (!needKit.isEmpty()) {
+                    // Prompt once, then wait for everyone to choose
+                    if (!awaitingKits) {
+                        awaitingKits = true;
+                        lobbyState = LobbyState.KIT_SELECTION;
+                        for (Player player : needKit) {
+                            player.sendMessage(
+                                Component.text(
+                                    "Choose your kit. The level begins once everyone has one.",
+                                    NamedTextColor.YELLOW
+                                )
+                            );
+                            kitListener.showKits(player);
+                        }
+                    }
+                    return false;
+                }
+                // Everyone has their kit: this is the "start of the level" checkpoint
+                saveCheckpointInventories();
+            }
+
+            awaitingKits = false;
             levelLoaded = currentLevel.activateWorld(this);
             if (levelLoaded) {
-                PveKitListener kitListener = SnapshotPvePlugin.getInstance()
-                    .getPveKitListener();
+                lobbyState = LobbyState.IN_GAME;
+                placeLevelStartBlock();
                 for (Player player : getTeamPlayers()) {
                     if (
                         player.getGameMode() != GameMode.SPECTATOR &&
@@ -318,6 +395,22 @@ public class PveLobbyType extends LobbyType {
                 }
             }
             return levelLoaded;
+        }
+
+        // Starts the level sequence a few ticks after load, once the copied map
+        // and the players' chunks have settled. Also runs on reloads after a death.
+        private void placeLevelStartBlock() {
+            CurrentLevel level = currentLevel;
+            Bukkit.getScheduler().runTaskLater(
+                SnapshotPvpPlugin.instance,
+                () -> {
+                    if (destroyed || !levelLoaded || currentLevel != level) {
+                        return;
+                    }
+                    level.placeStartBlock(this);
+                },
+                5L
+            );
         }
 
         public boolean isLevelLoaded() {
@@ -445,9 +538,16 @@ public class PveLobbyType extends LobbyType {
             return world;
         }
 
-        // Lobby API view of the players currently in any managed world
+        // Lobby API view of the players currently in any managed world.
+        // Returns null once the group has given up (and nobody is mid-respawn),
+        // which makes the lobby system call onDestroy and restart the lobby.
         @Override
         public List<Player> getPlayers() {
+            if (
+                gaveUp && pendingRespawns.isEmpty() && pendingRespawnTasks == 0
+            ) {
+                return null;
+            }
             return getLobbyPlayers();
         }
 
@@ -469,6 +569,9 @@ public class PveLobbyType extends LobbyType {
         @Override
         public void onLeaveLobby(Player player) {
             super.onLeaveLobby(player);
+            checkpointInventories.remove(player.getUniqueId());
+            pendingRespawns.remove(player.getUniqueId());
+            pendingAdventureRespawns.remove(player.getUniqueId());
             SnapshotPvePlugin.getInstance()
                 .getPveKitListener()
                 .clearPveKitData(player);
@@ -514,7 +617,7 @@ public class PveLobbyType extends LobbyType {
         }
 
         // Gather everyone from the lobby and its loaded dimensions
-        private List<Player> getLobbyPlayers() {
+        List<Player> getLobbyPlayers() {
             List<Player> players = new ArrayList<>();
             for (String name : managedWorldNames) {
                 World managed = Bukkit.getWorld(name);
@@ -769,6 +872,16 @@ public class PveLobbyType extends LobbyType {
                     player.setGameMode(GameMode.SPECTATOR);
                 }
             }
+            // Level start is waiting on kit choices: begin once everyone has one
+            if (awaitingKits && !levelLoaded) {
+                if (getTeamPlayers().isEmpty()) {
+                    // Everyone left while choosing
+                    awaitingKits = false;
+                    lobbyState = LobbyState.WAITING;
+                } else if (playersNeedingKit().isEmpty()) {
+                    startLevel();
+                }
+            }
             // Future per-tick game-rule logic
             {}
         }
@@ -894,6 +1007,9 @@ public class PveLobbyType extends LobbyType {
                 return;
             }
             deadPlayer.setGameMode(GameMode.SPECTATOR);
+            // Items come back from the checkpoint snapshot, so don't litter or duplicate them
+            event.getDrops().clear();
+            event.setDroppedExp(0);
 
             Location checkpoint = getCheckpoint();
             if (checkpoint == null) {
@@ -931,9 +1047,11 @@ public class PveLobbyType extends LobbyType {
                         }
                     }
 
-                    // move everyone out first, then take the map away
+                    // move everyone out first, then take the map away; the whole
+                    // group waits in spectator mode until they choose what to do
                     for (Player player : getTeamPlayers()) {
                         if (player != deadPlayer) {
+                            player.setGameMode(GameMode.SPECTATOR);
                             player.teleport(checkpoint);
                         }
                     }
@@ -973,21 +1091,27 @@ public class PveLobbyType extends LobbyType {
             boolean returnToLevel = pendingAdventureRespawns.remove(
                 player.getUniqueId()
             );
+            pendingRespawnTasks++;
             Bukkit.getScheduler().runTaskLater(
                 SnapshotPvpPlugin.instance,
                 () -> {
-                    // Respawn callback may run after a disconnect or lobby change
-                    if (!player.isOnline() || !isPveParticipant(player)) {
-                        return;
-                    }
-                    if (returnToLevel) {
-                        if (player.teleport(destination)) {
-                            player.setGameMode(GameMode.ADVENTURE);
+                    try {
+                        // Respawn callback may run after a disconnect or lobby change
+                        if (!player.isOnline() || !isPveParticipant(player)) {
+                            return;
                         }
-                    } else if (world.equals(destination.getWorld())) {
-                        teleportToLobby(player, destination);
-                    } else {
-                        player.teleport(destination);
+                        if (returnToLevel) {
+                            if (player.teleport(destination)) {
+                                player.setGameMode(GameMode.ADVENTURE);
+                            }
+                            restoreCheckpointInventory(player);
+                        } else if (world.equals(destination.getWorld())) {
+                            teleportToLobby(player, destination);
+                        } else {
+                            player.teleport(destination);
+                        }
+                    } finally {
+                        pendingRespawnTasks--;
                     }
                 },
                 2L
@@ -999,6 +1123,7 @@ public class PveLobbyType extends LobbyType {
         public void onDestroy() {
             destroyed = true;
             teamDialogueActive = false;
+            checkpointInventories.clear();
             unloadLevel();
             for (Player player : getLobbyPlayers()) {
                 PveDialogue.clearPendingChoice(player);
@@ -1015,6 +1140,59 @@ public class PveLobbyType extends LobbyType {
             SnapshotPvpPlugin.server.sendMessage(
                 Component.text("No more pve lobby. ;( " + world.getName())
             );
+        }
+
+        // Playing participants who haven't picked a kit yet
+        private List<Player> playersNeedingKit() {
+            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
+                .getPveKitListener();
+            return getTeamPlayers()
+                .stream()
+                .filter(player -> player.getGameMode() != GameMode.SPECTATOR)
+                .filter(player -> kitListener.getPlayerKit(player) == null)
+                .toList();
+        }
+
+        /** Saves every playing participant's inventory as the current checkpoint */
+        public void saveCheckpointInventories() {
+            for (Player player : getTeamPlayers()) {
+                if (player.getGameMode() == GameMode.SPECTATOR) {
+                    continue;
+                }
+                checkpointInventories.put(
+                    player.getUniqueId(),
+                    cloneItems(player.getInventory().getContents())
+                );
+            }
+            checkpointSaved = true;
+        }
+
+        /** Puts the player's checkpoint inventory back, with their kit state reset */
+        private void restoreCheckpointInventory(Player player) {
+            ItemStack[] saved = checkpointInventories.get(player.getUniqueId());
+            if (saved == null) {
+                return;
+            }
+            // Re-running giveKit resets cooldowns and per-kit state; its items are
+            // overwritten by the snapshot below.
+            var kit = SnapshotPvePlugin.getInstance()
+                .getPveKitListener()
+                .getPlayerKit(player);
+            if (kit != null) {
+                kit.giveKit(player);
+            }
+            PlayerInventory inventory = player.getInventory();
+            inventory.clear();
+            inventory.setContents(cloneItems(saved));
+            player.updateInventory();
+        }
+
+        private static ItemStack[] cloneItems(ItemStack[] items) {
+            ItemStack[] copy = new ItemStack[items.length];
+            for (int i = 0; i < items.length; i++) {
+                copy[i] = items[i] == null ? null : items[i].clone();
+            }
+            return copy;
         }
 
         // Online PVE participants across the full lobby world set
@@ -1271,11 +1449,17 @@ public class PveLobbyType extends LobbyType {
                     if (player.teleport(spawn)) {
                         player.setGameMode(GameMode.ADVENTURE);
                     }
+                    restoreCheckpointInventory(player);
                 } else {
                     teleportToLobby(player, spawn);
                 }
             }
             teamDialogueActive = false;
+            if (!wantsToContinue) {
+                // Gave up: getPlayers() now returns null so the lobby gets
+                // destroyed and restarted (once pending respawns have finished)
+                gaveUp = true;
+            }
         }
     }
 }

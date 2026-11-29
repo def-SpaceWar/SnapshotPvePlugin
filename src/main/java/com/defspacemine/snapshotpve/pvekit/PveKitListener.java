@@ -90,6 +90,11 @@ public final class PveKitListener implements Listener {
 
     public PveKitListener(JavaPlugin plugin) {
         registerKit(new Gladiator());
+        registerKit(new Hunter());
+        registerKit(new Heavyweight());
+        registerKit(new Farmer());
+        registerKit(new Spearman());
+
         new BukkitRunnable() {
             @Override
             public void run() {

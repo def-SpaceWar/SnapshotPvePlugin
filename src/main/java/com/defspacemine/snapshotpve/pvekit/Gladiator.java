@@ -1,24 +1,19 @@
 package com.defspacemine.snapshotpve.pvekit;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextDecoration;
+import static com.defspacemine.snapshotpve.pvekit.KitAbilityUtil.*;
+
 import com.defspacemine.snapshotpvp.manakit.ManaKitListener;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Material;
 import org.bukkit.attribute.Attribute;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import com.defspacemine.snapshotpve.PveLobbyType;
 
 public final class Gladiator extends PveKit {
 
@@ -33,15 +28,16 @@ public final class Gladiator extends PveKit {
     private static final String SWORDS_UP_ITEM = "gladiator_swords_up";
     private static final String IRON_WILL_ITEM = "gladiator_iron_will";
 
+    // Neither weapons nor armor, so they don't get mixed up with real gear.
     private final ItemStack swordsUpItem = createAbilityItem(
-        Material.IRON_SWORD,
+        Material.BLAZE_POWDER,
         "Swords Up",
         NamedTextColor.GOLD,
         PveKitListener.PVE_DATASTR_0,
         SWORDS_UP_ITEM
     );
     private final ItemStack ironWillItem = createAbilityItem(
-        Material.IRON_CHESTPLATE,
+        Material.IRON_INGOT,
         "Iron Will",
         NamedTextColor.GRAY,
         PveKitListener.PVE_DATASTR_1,
@@ -68,6 +64,8 @@ public final class Gladiator extends PveKit {
 
     @Override
     public void giveKit(Player player) {
+        // Ability items are handed out by onCombatTick once the matching
+        // cooldown finishes.
         PersistentDataContainer pdc = player.getPersistentDataContainer();
         pdc.set(PveKitListener.PVE_DATA_0, PersistentDataType.INTEGER, 0);
         pdc.set(PveKitListener.PVE_DATA_1, PersistentDataType.INTEGER, 0);
@@ -78,7 +76,6 @@ public final class Gladiator extends PveKit {
             SHULKER_Y,
             SHULKER_Z
         );
-        player.getInventory().addItem(swordsUpItem.clone(), ironWillItem.clone());
     }
 
     @Override
@@ -94,28 +91,27 @@ public final class Gladiator extends PveKit {
             IRON_WILL_COOLDOWN_TICKS
         );
 
-        player.sendActionBar(
-            Component.text()
-                .append(Component.text("Swords Up: ", NamedTextColor.GOLD))
-                .append(
-                    Component.text(
-                        swordsUpTicks +
-                            "/" +
-                            SWORDS_UP_COOLDOWN_TICKS,
-                        NamedTextColor.WHITE
-                    )
-                )
-                .append(Component.text("  |  ", NamedTextColor.GRAY))
-                .append(Component.text("Iron Will: ", NamedTextColor.GRAY))
-                .append(
-                    Component.text(
-                        ironWillTicks +
-                            "/" +
-                            IRON_WILL_COOLDOWN_TICKS,
-                        NamedTextColor.WHITE
-                    )
-                )
-                .build()
+        giveWhenReady(
+            player,
+            swordsUpTicks,
+            SWORDS_UP_COOLDOWN_TICKS,
+            PveKitListener.PVE_DATASTR_0,
+            SWORDS_UP_ITEM,
+            swordsUpItem
+        );
+        giveWhenReady(
+            player,
+            ironWillTicks,
+            IRON_WILL_COOLDOWN_TICKS,
+            PveKitListener.PVE_DATASTR_1,
+            IRON_WILL_ITEM,
+            ironWillItem
+        );
+
+        sendActionBar(
+            player,
+            cooldownText("Swords Up", NamedTextColor.GOLD, swordsUpTicks, SWORDS_UP_COOLDOWN_TICKS),
+            cooldownText("Iron Will", NamedTextColor.GRAY, ironWillTicks, IRON_WILL_COOLDOWN_TICKS)
         );
     }
 
@@ -133,113 +129,45 @@ public final class Gladiator extends PveKit {
             return;
         }
 
-        String ability = item
-            .getItemMeta()
-            .getPersistentDataContainer()
-            .get(PveKitListener.PVE_DATASTR_0, PersistentDataType.STRING);
-        if (SWORDS_UP_ITEM.equals(ability)) {
+        if (SWORDS_UP_ITEM.equals(getMarker(item, PveKitListener.PVE_DATASTR_0))) {
             event.setCancelled(true);
-            useSwordsUp(player);
+            if (useSwordsUp(player)) {
+                consumeHeldItem(player);
+            }
             return;
         }
 
-        ability = item
-            .getItemMeta()
-            .getPersistentDataContainer()
-            .get(PveKitListener.PVE_DATASTR_1, PersistentDataType.STRING);
-        if (IRON_WILL_ITEM.equals(ability)) {
+        if (IRON_WILL_ITEM.equals(getMarker(item, PveKitListener.PVE_DATASTR_1))) {
             event.setCancelled(true);
-            useIronWill(player);
-        }
-    }
-
-    private static ItemStack createAbilityItem(
-        Material material,
-        String name,
-        NamedTextColor color,
-        org.bukkit.NamespacedKey markerKey,
-        String marker
-    ) {
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
-        meta.displayName(
-            Component.text(name)
-                .color(color)
-                .decoration(TextDecoration.BOLD, true)
-                .decoration(TextDecoration.ITALIC, false)
-        );
-        meta.addEnchant(Enchantment.VANISHING_CURSE, 1, true);
-        meta.getPersistentDataContainer().set(
-            markerKey,
-            PersistentDataType.STRING,
-            marker
-        );
-        item.setItemMeta(meta);
-        return item;
-    }
-
-    private static int tickCooldown(
-        Player player,
-        org.bukkit.NamespacedKey key,
-        int cooldownTicks
-    ) {
-        PersistentDataContainer pdc = player.getPersistentDataContainer();
-        int ticks = Math.max(
-            0,
-            pdc.getOrDefault(key, PersistentDataType.INTEGER, 0)
-        );
-        ticks = Math.min(ticks + 1, cooldownTicks);
-        pdc.set(key, PersistentDataType.INTEGER, ticks);
-        return ticks;
-    }
-
-    private void useSwordsUp(Player player) {
-        PersistentDataContainer pdc = player.getPersistentDataContainer();
-        int ticks = pdc.getOrDefault(
-            PveKitListener.PVE_DATA_0,
-            PersistentDataType.INTEGER,
-            0
-        );
-        if (ticks < SWORDS_UP_COOLDOWN_TICKS) {
-            return;
-        }
-
-        pdc.set(PveKitListener.PVE_DATA_0, PersistentDataType.INTEGER, 0);
-        Set<Player> allies = new LinkedHashSet<>();
-        PveLobbyType.PveLobbyInstance lobby =
-            PveLobbyType.PveLobbyInstance.forWorld(player.getWorld());
-        if (lobby != null) {
-            for (Player ally : lobby.getPlayers()) {
-                if (ally.getScoreboardTags().contains("playingPVE")) {
-                    allies.add(ally);
-                }
+            if (useIronWill(player)) {
+                consumeHeldItem(player);
             }
         }
-        allies.add(player);
-
-        PotionEffect strength = new PotionEffect(
-            PotionEffectType.STRENGTH,
-            SWORDS_UP_DURATION_TICKS,
-            1
-        );
-        for (Player ally : allies) {
-            ally.addPotionEffect(strength, true);
-        }
     }
 
-    private void useIronWill(Player player) {
-        PersistentDataContainer pdc = player.getPersistentDataContainer();
-        int ticks = pdc.getOrDefault(
-            PveKitListener.PVE_DATA_1,
-            PersistentDataType.INTEGER,
-            0
-        );
-        if (ticks < IRON_WILL_COOLDOWN_TICKS) {
-            return;
+    /** @return true if the ability was used (cooldown was ready). */
+    private boolean useSwordsUp(Player player) {
+        if (!tryUse(player, PveKitListener.PVE_DATA_0, SWORDS_UP_COOLDOWN_TICKS)) {
+            return false;
         }
+        applyToAllies(
+            player,
+            new PotionEffect(
+                PotionEffectType.STRENGTH,
+                SWORDS_UP_DURATION_TICKS,
+                1
+            )
+        );
+        return true;
+    }
 
-        pdc.set(PveKitListener.PVE_DATA_1, PersistentDataType.INTEGER, 0);
+    /** @return true if the ability was used (cooldown was ready). */
+    private boolean useIronWill(Player player) {
+        if (!tryUse(player, PveKitListener.PVE_DATA_1, IRON_WILL_COOLDOWN_TICKS)) {
+            return false;
+        }
         double maxHealth = player.getAttribute(Attribute.MAX_HEALTH).getValue();
         player.setHealth(Math.min(player.getHealth() + IRON_WILL_HEAL, maxHealth));
+        return true;
     }
 }
