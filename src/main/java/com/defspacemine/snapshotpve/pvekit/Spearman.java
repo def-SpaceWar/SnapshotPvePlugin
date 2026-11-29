@@ -4,14 +4,12 @@ import static com.defspacemine.snapshotpve.pvekit.KitAbilityUtil.*;
 
 import com.defspacemine.snapshotpvp.manakit.ManaKitListener;
 import java.util.HashSet;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
@@ -33,8 +31,9 @@ import org.bukkit.util.Vector;
 
 public final class Spearman extends PveKit {
 
+    // TODO: point these at the Spearman kit shulker in the template world.
     private static final String SHULKER_WORLD = "template_pve";
-    private static final int SHULKER_X = -2;
+    private static final int SHULKER_X = 10;
     private static final int SHULKER_Y = 65;
     private static final int SHULKER_Z = 4;
 
@@ -57,15 +56,6 @@ public final class Spearman extends PveKit {
     private static final String FOCUS_ITEM = "spearman_focus";
     private static final String REPEL_ITEM = "spearman_repel";
     private static final String PINPOINT_ITEM = "spearman_pinpoint";
-
-    // The third ability needs its own cooldown/marker keys. If PveKitListener has
-    // PVE_DATA_2 / PVE_DATASTR_2, you can swap these for them.
-    private static final NamespacedKey PINPOINT_COOLDOWN_KEY = Objects.requireNonNull(
-        NamespacedKey.fromString("snapshotpve:spearman_pinpoint_cd")
-    );
-    private static final NamespacedKey PINPOINT_MARKER_KEY = Objects.requireNonNull(
-        NamespacedKey.fromString("snapshotpve:spearman_pinpoint_item")
-    );
 
     /** Spearmen whose next melee hit deals 4x damage. */
     private final Set<UUID> pinpointArmed = new HashSet<>();
@@ -91,7 +81,7 @@ public final class Spearman extends PveKit {
         Material.COMPASS,
         "Pinpoint",
         NamedTextColor.RED,
-        PINPOINT_MARKER_KEY,
+        PveKitListener.PVE_DATASTR_2,
         PINPOINT_ITEM
     );
 
@@ -119,7 +109,7 @@ public final class Spearman extends PveKit {
         PersistentDataContainer pdc = player.getPersistentDataContainer();
         pdc.set(PveKitListener.PVE_DATA_0, PersistentDataType.INTEGER, 0);
         pdc.set(PveKitListener.PVE_DATA_1, PersistentDataType.INTEGER, 0);
-        pdc.set(PINPOINT_COOLDOWN_KEY, PersistentDataType.INTEGER, 0);
+        pdc.set(PveKitListener.PVE_DATA_2, PersistentDataType.INTEGER, 0);
         ManaKitListener.giveItemsFromShulker(
             player,
             SHULKER_WORLD,
@@ -143,7 +133,7 @@ public final class Spearman extends PveKit {
         );
         int pinpointTicks = tickCooldown(
             player,
-            PINPOINT_COOLDOWN_KEY,
+            PveKitListener.PVE_DATA_2,
             PINPOINT_COOLDOWN_TICKS
         );
 
@@ -167,7 +157,7 @@ public final class Spearman extends PveKit {
             player,
             pinpointTicks,
             PINPOINT_COOLDOWN_TICKS,
-            PINPOINT_MARKER_KEY,
+            PveKitListener.PVE_DATASTR_2,
             PINPOINT_ITEM,
             pinpointItem
         );
@@ -217,7 +207,7 @@ public final class Spearman extends PveKit {
             return;
         }
 
-        if (PINPOINT_ITEM.equals(getMarker(item, PINPOINT_MARKER_KEY))) {
+        if (PINPOINT_ITEM.equals(getMarker(item, PveKitListener.PVE_DATASTR_2))) {
             event.setCancelled(true);
             if (usePinpoint(player)) {
                 consumeHeldItem(player);
@@ -350,7 +340,7 @@ public final class Spearman extends PveKit {
     }
 
     private boolean usePinpoint(Player player) {
-        if (!tryUse(player, PINPOINT_COOLDOWN_KEY, PINPOINT_COOLDOWN_TICKS)) {
+        if (!tryUse(player, PveKitListener.PVE_DATA_2, PINPOINT_COOLDOWN_TICKS)) {
             return false;
         }
         pinpointArmed.add(player.getUniqueId());

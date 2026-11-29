@@ -376,7 +376,9 @@ public class PveLobbyType extends LobbyType {
                     }
                     return false;
                 }
-                // Everyone has their kit: this is the "start of the level" checkpoint
+                // Everyone has chosen: give the kits, then snapshot as the
+                // "start of the level" checkpoint
+                giveSelectedKits();
                 saveCheckpointInventories();
             }
 
@@ -1149,8 +1151,27 @@ public class PveLobbyType extends LobbyType {
             return getTeamPlayers()
                 .stream()
                 .filter(player -> player.getGameMode() != GameMode.SPECTATOR)
-                .filter(player -> kitListener.getPlayerKit(player) == null)
+                // A kit chosen before the level starts is only "selected" until given
+                .filter(player -> kitListener.getSelectedKit(player) == null)
                 .toList();
+        }
+
+        // Hands out each player's selected kit so it's part of the checkpoint snapshot
+        private void giveSelectedKits() {
+            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
+                .getPveKitListener();
+            for (Player player : getTeamPlayers()) {
+                if (
+                    player.getGameMode() == GameMode.SPECTATOR ||
+                    kitListener.getPlayerKit(player) != null
+                ) {
+                    continue;
+                }
+                var selected = kitListener.getSelectedKit(player);
+                if (selected != null) {
+                    kitListener.givePlayerKit(player, selected);
+                }
+            }
         }
 
         /** Saves every playing participant's inventory as the current checkpoint */

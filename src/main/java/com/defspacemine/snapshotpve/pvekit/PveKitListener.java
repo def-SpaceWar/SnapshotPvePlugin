@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.NamespacedKey;
@@ -35,6 +36,7 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import com.defspacemine.snapshotpve.PveLobbyType;
+import com.defspacemine.snapshotpve.SnapshotPvePlugin;
 
 public final class PveKitListener implements Listener {
 
@@ -273,7 +275,24 @@ public final class PveKitListener implements Listener {
 
         PveKit selectedKit = getSelectedKit(player);
         for (PveKit kit : kits) {
-            ItemStack icon = kit.getIcon();
+            ItemStack icon;
+            try {
+                icon = kit.getIcon();
+            } catch (RuntimeException exception) {
+                icon = null;
+                SnapshotPvePlugin.getInstance()
+                    .getLogger()
+                    .log(
+                        Level.WARNING,
+                        "Could not load the icon for PVE kit '" +
+                            kit.getId() +
+                            "'; using a placeholder.",
+                        exception
+                    );
+            }
+            if (icon == null || icon.getType().isAir()) {
+                icon = new ItemStack(Material.IRON_CHESTPLATE);
+            }
             ItemMeta meta = icon.getItemMeta();
             boolean selected =
                 selectedKit != null && kit.getId().equals(selectedKit.getId());
