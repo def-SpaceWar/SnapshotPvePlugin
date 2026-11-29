@@ -44,9 +44,18 @@ public abstract class PveKit {
     }
 
     protected final ItemStack getIconFromShulker(int x, int y, int z) {
+        return getIconFromShulker("template_pve", x, y, z);
+    }
+
+    protected final ItemStack getIconFromShulker(
+        String worldName,
+        int x,
+        int y,
+        int z
+    ) {
         ItemStack icon = ManaKitListener.getItemFromShulker(
             26,
-            "template_pve",
+            worldName,
             x,
             y,
             z

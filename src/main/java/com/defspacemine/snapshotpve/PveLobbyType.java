@@ -4,6 +4,7 @@ import com.defspacemine.snapshotpvp.SnapshotPvpPlugin;
 import com.defspacemine.snapshotpvp.lobby.LobbyType;
 import com.defspacemine.snapshotpvp.map.GameMapUtil;
 import com.defspacemine.snapshotpvp.scoreboard.GlobalScoreboardManager;
+import com.defspacemine.snapshotpve.pvekit.PveKitListener;
 import com.sk89q.worldedit.math.BlockVector3;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -304,6 +305,22 @@ public class PveLobbyType extends LobbyType {
                 return false;
             }
             levelLoaded = currentLevel.activateWorld(this);
+            if (levelLoaded) {
+                PveKitListener kitListener = SnapshotPvePlugin.getInstance()
+                    .getPveKitListener();
+                for (Player player : getTeamPlayers()) {
+                    if (
+                        player.getGameMode() != GameMode.SPECTATOR &&
+                        kitListener.getPlayerKit(player) == null
+                    ) {
+                        kitListener.showKits(player);
+                    }
+                }
+            }
+            return levelLoaded;
+        }
+
+        public boolean isLevelLoaded() {
             return levelLoaded;
         }
 
@@ -432,6 +449,29 @@ public class PveLobbyType extends LobbyType {
         @Override
         public List<Player> getPlayers() {
             return getLobbyPlayers();
+        }
+
+        @Override
+        public void onLobbyJoin(Player player) {
+            super.onLobbyJoin(player);
+            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
+                .getPveKitListener();
+            kitListener.clearPveKitData(player);
+            player.getInventory().setItem(8, kitListener.createKitSelectionItem());
+            if (
+                levelLoaded &&
+                player.getGameMode() != GameMode.SPECTATOR
+            ) {
+                kitListener.showKits(player);
+            }
+        }
+
+        @Override
+        public void onLeaveLobby(Player player) {
+            super.onLeaveLobby(player);
+            SnapshotPvePlugin.getInstance()
+                .getPveKitListener()
+                .clearPveKitData(player);
         }
 
         // PVE tags or the shared PVP team names both mark participation
