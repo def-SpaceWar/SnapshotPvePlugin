@@ -3,8 +3,7 @@ package com.defspacemine.snapshotpve.pvekit;
 import dev.triumphteam.gui.guis.Gui;
 import dev.triumphteam.gui.guis.GuiItem;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,7 +87,8 @@ public final class PveKitListener implements Listener {
     public static final NamespacedKey PVE_DATADBL_8 = key("pve_data_dbl_8");
     public static final NamespacedKey PVE_DATADBL_9 = key("pve_data_dbl_9");
 
-    private final Map<String, PveKit> kitRegistry = new HashMap<>();
+    // Insertion-ordered so the kit menu lists kits in registration order
+    private final Map<String, PveKit> kitRegistry = new LinkedHashMap<>();
 
     public PveKitListener(JavaPlugin plugin) {
         registerKit(new Gladiator());
@@ -265,7 +265,6 @@ public final class PveKitListener implements Listener {
         }
 
         List<PveKit> kits = new ArrayList<>(kitRegistry.values());
-        // kits.sort(Comparator.comparing(PveKit::getDisplayName));
 
         Gui gui = Gui.gui()
             .title(Component.text("Available PVE Kits"))
