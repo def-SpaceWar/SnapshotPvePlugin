@@ -77,7 +77,7 @@ public final class Spearman extends PveKit {
         REPEL_ITEM
     );
     private final ItemStack pinpointItem = createAbilityItem(
-        Material.COMPASS,
+        Material.IRON_NUGGET,
         "Pinpoint",
         NamedTextColor.RED,
         PveKitListener.PVE_DATASTR_2,
