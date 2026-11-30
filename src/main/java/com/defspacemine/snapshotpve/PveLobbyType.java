@@ -623,6 +623,7 @@ public class PveLobbyType extends LobbyType {
             if (
                 gaveUp && pendingRespawns.isEmpty() && pendingRespawnTasks == 0
             ) {
+                // whenever getPlayers returns null, it sets the lobby to destroy itself, and if people are in it, it works effectively as a reset.
                 return null;
             }
             return getLobbyPlayers();
