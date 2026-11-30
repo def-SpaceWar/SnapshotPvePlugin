@@ -21,6 +21,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -99,7 +100,12 @@ public class PveLobbyType extends LobbyType {
             1,
             new Location(null, -429.5, -11, -168.5, -180, 0),
             BlockVector3.at(-509, -19, -313),
-            BlockVector3.at(-369, 65, -114)
+            BlockVector3.at(-369, 65, -114),
+            BlockVector3.at(-443, -11, -262),
+            List.of(
+                BlockVector3.at(-441, -11, -274),
+                BlockVector3.at(-443, -11, -278)
+            )
         );
 
         // Dimension containing this level's playable area
@@ -111,6 +117,10 @@ public class PveLobbyType extends LobbyType {
         // Opposite corners of the level map
         public final BlockVector3 min;
         public final BlockVector3 max;
+        // Redstone block powered on a first attempt (plays the cutscene)
+        private final BlockVector3 startBlock;
+        // Redstone blocks powered instead after a death (skips the cutscene)
+        private final List<BlockVector3> retryStartBlocks;
 
         // Keep level metadata together in the enum entry
         private CurrentLevel(
@@ -118,8 +128,12 @@ public class PveLobbyType extends LobbyType {
             int levelNumber,
             Location spawnPoint,
             BlockVector3 min,
-            BlockVector3 max
+            BlockVector3 max,
+            BlockVector3 startBlock,
+            List<BlockVector3> retryStartBlocks
         ) {
+            this.startBlock = startBlock;
+            this.retryStartBlocks = retryStartBlocks;
             this.world = world;
             this.levelNumber = levelNumber;
             this.spawnPoint = spawnPoint;
@@ -176,6 +190,15 @@ public class PveLobbyType extends LobbyType {
             Location spawn = getSpawnPoint(destWorld);
             for (Player player : lobby.getPlayers()) {
                 player.teleport(spawn);
+            }
+            // Any death in this level skips the cutscene on the next start
+            List<BlockVector3> triggers = lobby.anyDeathsThisLevel()
+                ? retryStartBlocks
+                : List.of(startBlock);
+            for (BlockVector3 trigger : triggers) {
+                destWorld
+                    .getBlockAt(trigger.x(), trigger.y(), trigger.z())
+                    .setType(Material.REDSTONE_BLOCK);
             }
             return true;
         }
@@ -296,6 +319,67 @@ public class PveLobbyType extends LobbyType {
                 .getConfig()
                 .set("pve-levels." + world.getName(), next.levelNumber);
             plugin.saveConfig();
+        }
+
+        // Config path holding this level's per-player death counts, so they
+        // survive logouts and restarts
+        private String deathsPath() {
+            return (
+                "pve-deaths." +
+                world.getName() +
+                ".level" +
+                currentLevel.levelNumber
+            );
+        }
+
+        /** True if anyone has died in the current level, online or not */
+        boolean anyDeathsThisLevel() {
+            var section = SnapshotPvePlugin.getInstance()
+                .getConfig()
+                .getConfigurationSection(deathsPath());
+            if (section == null) {
+                return false;
+            }
+            for (String key : section.getKeys(false)) {
+                if (section.getInt(key) > 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** Death count for a player in the current level */
+        public int getDeaths(Player player) {
+            return SnapshotPvePlugin.getInstance()
+                .getConfig()
+                .getInt(deathsPath() + "." + player.getUniqueId());
+        }
+
+        private void recordDeath(Player player) {
+            SnapshotPvePlugin plugin = SnapshotPvePlugin.getInstance();
+            plugin
+                .getConfig()
+                .set(
+                    deathsPath() + "." + player.getUniqueId(),
+                    getDeaths(player) + 1
+                );
+            plugin.saveConfig();
+        }
+
+        /** Fresh run: forget all deaths in the current level */
+        public void resetDeaths() {
+            SnapshotPvePlugin plugin = SnapshotPvePlugin.getInstance();
+            plugin.getConfig().set(deathsPath(), null);
+            plugin.saveConfig();
+        }
+
+        /** Fresh run: reset deaths, then start the level */
+        public boolean startNewRun() {
+            if (levelLoaded) {
+                return false;
+            }
+            resetDeaths();
+            return startLevel();
         }
 
         /** Selected map copied in, unless already active */
@@ -853,6 +937,10 @@ public class PveLobbyType extends LobbyType {
             ) {
                 return;
             }
+            recordDeath(deadPlayer);
+            // Cutscene lines must not talk over the checkpoint dialogue
+            PveDialogue.cancelPrologueDialogue(getTeamPlayers());
+            PveDialogue.cancelPrologueDialogue(List.of(deadPlayer));
             deadPlayer.setGameMode(GameMode.SPECTATOR);
 
             Location checkpoint = getCheckpoint();

@@ -65,6 +65,47 @@ public final class PveDialogue {
 
     private PveDialogue() {}
 
+    // Scheduled /pveprologuedialogue tasks, by each recipient
+    private static final Map<UUID, List<BukkitTask>> PROLOGUE_TASKS =
+        new HashMap<>();
+
+    /** Prologue lines are muted for dead players and during checkpoint dialogue */
+    static boolean prologueBlocked(Player player) {
+        if (player.isDead()) {
+            return true;
+        }
+        PveLobbyType.PveLobbyInstance lobby =
+            PveLobbyType.PveLobbyInstance.forWorld(player.getWorld());
+        return lobby != null && lobby.teamDialogueActive;
+    }
+
+    /** Remember a queued prologue task so a death can cancel it */
+    static void trackPrologueTask(
+        Collection<? extends Player> recipients,
+        BukkitTask task
+    ) {
+        for (Player player : recipients) {
+            List<BukkitTask> tasks = PROLOGUE_TASKS.computeIfAbsent(
+                player.getUniqueId(),
+                k -> new java.util.ArrayList<>()
+            );
+            tasks.removeIf(t -> !Bukkit.getScheduler().isQueued(t.getTaskId()));
+            tasks.add(task);
+        }
+    }
+
+    /** Cancel every pending prologue line for these players */
+    static void cancelPrologueDialogue(Collection<? extends Player> players) {
+        for (Player player : players) {
+            List<BukkitTask> tasks = PROLOGUE_TASKS.remove(
+                player.getUniqueId()
+            );
+            if (tasks != null) {
+                tasks.forEach(BukkitTask::cancel);
+            }
+        }
+    }
+
     /** Playing or spectating PVE right now */
     public static boolean hasPveTag(Player player) {
         return (

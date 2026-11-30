@@ -20,6 +20,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import com.defspacemine.snapshotpvp.lobby.LobbyManager;
@@ -331,7 +332,7 @@ public class SnapshotPvePlugin extends JavaPlugin {
             return true;
         }
 
-        if (lobby.startLevel()) {
+        if (lobby.startNewRun()) {
             sender.sendMessage(
                 Component.text(
                     "Started PVE level " +
@@ -561,6 +562,15 @@ public class SnapshotPvePlugin extends JavaPlugin {
         if (targets == null) {
             return true;
         }
+        if (!includeDefSpaceMine) {
+            targets = targets
+                .stream()
+                .filter(player -> !PveDialogue.prologueBlocked(player))
+                .toList();
+            if (targets.isEmpty()) {
+                return true;
+            }
+        }
         if (runCommand != null) {
             String commandToRun = runCommand;
             Component message = PveDialogue.dialogueComponent(
@@ -571,7 +581,7 @@ public class SnapshotPvePlugin extends JavaPlugin {
                 appendedDialogue,
                 includeDefSpaceMine
             );
-            PveDialogue.sendToTargetsDelayed(
+            BukkitTask runTask = PveDialogue.sendToTargetsDelayed(
                 targets,
                 message,
                 sound,
@@ -580,6 +590,9 @@ public class SnapshotPvePlugin extends JavaPlugin {
                 delayTicks,
                 () -> dispatchDialogueCommand(sender, commandToRun)
             );
+            if (!includeDefSpaceMine) {
+                PveDialogue.trackPrologueTask(targets, runTask);
+            }
         } else {
             for (Player player : targets) {
                 // Route to the appropriate shared renderer
@@ -609,28 +622,34 @@ public class SnapshotPvePlugin extends JavaPlugin {
                         );
                     }
                 } else if (appendedDialogue != null) {
-                    PveDialogue.sendAppendedDelayed(
-                        player,
-                        color,
-                        dialogue,
-                        appendedColor,
-                        appendedStyle,
-                        appendedDialogue,
-                        sound,
-                        volume,
-                        pitch,
-                        delayTicks
+                    PveDialogue.trackPrologueTask(
+                        List.of(player),
+                        PveDialogue.sendAppendedDelayed(
+                            player,
+                            color,
+                            dialogue,
+                            appendedColor,
+                            appendedStyle,
+                            appendedDialogue,
+                            sound,
+                            volume,
+                            pitch,
+                            delayTicks
+                        )
                     );
                 } else {
-                    PveDialogue.sendDelayed(
-                        player,
-                        color,
-                        null,
-                        dialogue,
-                        sound,
-                        volume,
-                        pitch,
-                        delayTicks
+                    PveDialogue.trackPrologueTask(
+                        List.of(player),
+                        PveDialogue.sendDelayed(
+                            player,
+                            color,
+                            null,
+                            dialogue,
+                            sound,
+                            volume,
+                            pitch,
+                            delayTicks
+                        )
                     );
                 }
             }
