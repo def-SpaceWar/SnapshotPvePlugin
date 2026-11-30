@@ -274,7 +274,7 @@ public class PveLobbyType extends LobbyType {
         // Level start is waiting for every player to pick a kit
         boolean awaitingKits;
         // The group declined to continue; getPlayers() reports null so the lobby restarts
-        boolean gaveUp;
+        boolean gaveUp = false;
         // Respawn callbacks still scheduled, so the lobby isn't torn down under them
         private int pendingRespawnTasks;
 
