@@ -145,10 +145,16 @@ public class SnapshotPvePlugin extends JavaPlugin {
                 }
             )
         );
+        PveWait pveWait = new PveWait(this);
         Objects.requireNonNull(
             getCommand("pvewait"),
             "pvewait command is missing from the plugin descriptor"
-        ).setExecutor(new PveWait(this));
+        ).setExecutor(pveWait);
+        getServer().getPluginManager().registerEvents(pveWait, this);
+        Objects.requireNonNull(
+            getCommand("pverandom"),
+            "pverandom command is missing from the plugin descriptor"
+        ).setExecutor(new PveRandom(this));
         Objects.requireNonNull(
             getCommand("pveexecute"),
             "pveexecute command is missing from the plugin descriptor"
@@ -179,6 +185,10 @@ public class SnapshotPvePlugin extends JavaPlugin {
             pveKitListener,
             "PVE kit listener is not initialized"
         );
+    }
+
+    PveBossBars getPveBossBars() {
+        return Objects.requireNonNull(pveBossBars, "PVE boss bars are not initialized");
     }
 
     // Toggle PvP across all loaded PVE dimensions

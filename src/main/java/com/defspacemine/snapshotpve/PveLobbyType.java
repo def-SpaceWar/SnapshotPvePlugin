@@ -461,6 +461,10 @@ public class PveLobbyType extends LobbyType {
             levelLoaded = currentLevel.activateWorld(this);
             if (levelLoaded) {
                 lobbyState = LobbyState.IN_GAME;
+                if (hasLobbyTag(getLobbyPlayers(), "timedPVE")) {
+                    SnapshotPvePlugin.getInstance().getPveBossBars()
+                        .startLevelTimer(this, this::getLobbyPlayers);
+                }
                 placeLevelStartBlock();
                 for (Player player : getTeamPlayers()) {
                     if (
@@ -500,6 +504,7 @@ public class PveLobbyType extends LobbyType {
                 return;
             }
             levelLoaded = false;
+            SnapshotPvePlugin.getInstance().getPveBossBars().stopLevelTimer(this);
             currentLevel.removeWorld(this);
         }
 

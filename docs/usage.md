@@ -1,5 +1,13 @@
 # Extending the Example Code
 
+### Timed PVE levels
+
+When a level starts and any player in its lobby has the `timedPVE` scoreboard tag,
+everyone in that lobby sees a yellow bossbar with green elapsed time. The timer resets
+on each level start, including retries, and disappears when the level unloads.
+It is placed above this plugin's other bossbars; bars from Minecraft or other plugins
+may still appear above it. Elapsed time follows server ticks.
+
 ### PVE cameras
 
 Install PacketEvents 2.14.0 or newer alongside this plugin; it provides the version-aware camera
@@ -159,7 +167,26 @@ ticks. Use `run` before a regular command; a leading slash is optional. It uses 
 command sender rather than elevating to console, so the sender must also have permission to run
 the requested command. The delay must be a whole number from 0 to 2,147,483,647; zero runs on the
 next scheduler tick. Pending work is cancelled if the plugin is disabled or the server stops.
+When a player dies in a PVE lobby with an active level, pending `/pvewait` work called from
+that lobby is cancelled. This includes commands called from any of its managed worlds by
+players, entities, or command blocks; other lobbies and commands without a lobby origin are
+unaffected. The lobby is determined from the sender (the callee for proxied commands) when
+the command is queued; an `/execute in` world change does not change the sender's world.
 Requires `snapshotpve.wait` (operators by default).
+
+### Random commands
+
+```text
+/pverandom 1 3 1 "say One" 2 "say Two" 3 "say Three"
+/pverandom 1 100 1 "function my_datapack:rare_event" 2 "/say A second outcome"
+```
+
+The command uniformly draws a whole number from the inclusive range and runs its mapped
+command as the original sender. An unmapped draw does nothing. Numbers must be 32-bit
+integers, and mappings must be unique and within the range. Commands must be double-quoted;
+escape quotes and backslashes inside them as `\"` and `\\`. A leading slash is optional.
+The sender needs `snapshotpve.random` (operators by default) and permission for the chosen
+command.
 
 ### Execute based on a lectern page
 

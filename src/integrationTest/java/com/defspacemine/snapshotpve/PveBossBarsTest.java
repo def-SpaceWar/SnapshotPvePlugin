@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.Server;
 import org.bukkit.World;
@@ -34,10 +35,21 @@ import org.junit.jupiter.api.Test;
 class PveBossBarsTest {
     private static final class FakeBar {
         final List<Player> players = new ArrayList<>();
+        final List<String> events;
+        final String name;
         String title;
         double progress;
         int removals;
-        final BossBar bar = (BossBar) Proxy.newProxyInstance(
+        final BossBar bar;
+
+        FakeBar() {
+            this(new ArrayList<>(), "");
+        }
+
+        FakeBar(List<String> events, String name) {
+            this.events = events;
+            this.name = name;
+            bar = (BossBar) Proxy.newProxyInstance(
             BossBar.class.getClassLoader(), new Class<?>[] {BossBar.class},
             (proxy, method, args) -> switch (method.getName()) {
                 case "setTitle" -> {
@@ -51,10 +63,12 @@ class PveBossBarsTest {
                 case "getPlayers" -> List.copyOf(players);
                 case "addPlayer" -> {
                     players.add((Player) args[0]);
+                    events.add("add " + name);
                     yield null;
                 }
                 case "removePlayer" -> {
                     players.remove(args[0]);
+                    events.add("remove " + name);
                     yield null;
                 }
                 case "removeAll" -> {
@@ -65,7 +79,95 @@ class PveBossBarsTest {
                 case "setVisible" -> null;
                 default -> throw new AssertionError("Unexpected boss bar method: " + method.getName());
             }
-        );
+            );
+        }
+    }
+
+    @Test
+    void levelTimerPrecedesPluginBarsAndSurvivesCommandReplacement() {
+        List<Player> players = new ArrayList<>();
+        World world = world(List.of(livingEntity(UUID.randomUUID(), false)), players);
+        Player player = sender(world);
+        players.add(player);
+        List<String> events = new ArrayList<>();
+        List<FakeBar> created = new ArrayList<>();
+        List<BarColor> colors = new ArrayList<>();
+        List<BarStyle> styles = new ArrayList<>();
+        BukkitTask task = (BukkitTask) Proxy.newProxyInstance(BukkitTask.class.getClassLoader(),
+            new Class<?>[] {BukkitTask.class}, (proxy, method, args) -> {
+                if (method.getName().equals("cancel")) {
+                    return null;
+                }
+                throw new AssertionError("Unexpected task method: " + method.getName());
+            });
+        BukkitScheduler scheduler = (BukkitScheduler) Proxy.newProxyInstance(
+            BukkitScheduler.class.getClassLoader(), new Class<?>[] {BukkitScheduler.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("runTaskTimer")) {
+                    return task;
+                }
+                throw new AssertionError("Unexpected scheduler method: " + method.getName());
+            });
+        Server server = (Server) Proxy.newProxyInstance(Server.class.getClassLoader(),
+            new Class<?>[] {Server.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "createBossBar" -> {
+                    colors.add((BarColor) args[1]);
+                    styles.add((BarStyle) args[2]);
+                    FakeBar fake = new FakeBar(events, Integer.toString(created.size()));
+                    created.add(fake);
+                    yield fake.bar;
+                }
+                case "getScheduler" -> scheduler;
+                default -> throw new AssertionError("Unexpected server method: " + method.getName());
+            });
+        Plugin plugin = (Plugin) Proxy.newProxyInstance(Plugin.class.getClassLoader(),
+            new Class<?>[] {Plugin.class}, (proxy, method, args) -> {
+                if (method.getName().equals("getServer")) {
+                    return server;
+                }
+                throw new AssertionError("Unexpected plugin method: " + method.getName());
+            });
+        PveBossBars bars = new PveBossBars(plugin, entity -> true);
+        Command standard = command("pvestandardbossbar");
+        Command timer = command("pvetimerbossbar");
+        String[] standardArgs = {"RED", "SOLID", "WHITE", "NONE", "Hunters"};
+        String[] timerArgs = {"100", "down", "BLUE", "SOLID", "WHITE", "NONE", "Timer"};
+        bars.onCommand(player, standard, "pvestandardbossbar", standardArgs);
+        bars.onCommand(player, timer, "pvetimerbossbar", timerArgs);
+        Object lobby = new Object();
+        events.clear();
+        bars.startLevelTimer(lobby, () -> players);
+        assertEquals(List.of("add 2", "remove 0", "add 0", "remove 1", "add 1"), events);
+        assertEquals(BarColor.YELLOW, colors.get(2));
+        assertEquals(BarStyle.SOLID, styles.get(2));
+        assertEquals(ChatColor.GREEN + "Time (00:00)", created.get(2).title);
+        assertEquals(1.0, created.get(2).progress);
+        for (int tick = 0; tick < 20; tick++) {
+            bars.tick();
+        }
+        assertEquals(ChatColor.GREEN + "Time (00:01)", created.get(2).title);
+
+        bars.onCommand(player, standard, "pvestandardbossbar", standardArgs);
+        bars.onCommand(player, timer, "pvetimerbossbar", timerArgs);
+        assertEquals(1, created.get(0).removals);
+        assertEquals(1, created.get(1).removals);
+        assertEquals(0, created.get(2).removals);
+        players.clear();
+        bars.tick();
+        players.add(player);
+        events.clear();
+        bars.tick();
+        assertEquals(List.of("add 3", "add 4", "add 2", "remove 3", "add 3",
+            "remove 4", "add 4"), events);
+
+        bars.stopLevelTimer(lobby);
+        assertEquals(1, created.get(2).removals);
+        assertEquals(List.of(player), created.get(3).players);
+        assertEquals(List.of(player), created.get(4).players);
+        bars.startLevelTimer(lobby, () -> players);
+        assertEquals(ChatColor.GREEN + "Time (00:00)", created.get(5).title);
+        bars.stopAll();
+        assertEquals(1, created.get(5).removals);
     }
 
     private static Player player() {
