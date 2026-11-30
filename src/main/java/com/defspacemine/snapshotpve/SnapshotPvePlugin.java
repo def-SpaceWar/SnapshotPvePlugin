@@ -24,6 +24,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import com.defspacemine.snapshotpvp.lobby.LobbyManager;
+import com.defspacemine.snapshotpve.pvekit.PveKitListener;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -35,6 +36,7 @@ public class SnapshotPvePlugin extends JavaPlugin {
     // Handy shared handle for helpers that need the plugin instance
     public static SnapshotPvePlugin instance;
     private SnapshotPveCamera pveCamera;
+    private PveKitListener pveKitListener;
     private PveBossBars pveBossBars;
 
     // Fail loudly when a helper runs before plugin startup
@@ -61,6 +63,8 @@ public class SnapshotPvePlugin extends JavaPlugin {
             );
         }
         pveCamera = new SnapshotPveCamera(this);
+        pveKitListener = new PveKitListener(this);
+        getServer().getPluginManager().registerEvents(pveKitListener, this);
         Objects.requireNonNull(
             getCommand("pvecam"),
             "pvecam command is missing from the plugin descriptor"
@@ -164,6 +168,13 @@ public class SnapshotPvePlugin extends JavaPlugin {
         ).setExecutor(pveBossBars);
         getServer().getPluginManager().registerEvents(pveBossBars, this);
         LobbyManager.registeredLobbies.add(new PveLobbyType());
+    }
+
+    public PveKitListener getPveKitListener() {
+        return Objects.requireNonNull(
+            pveKitListener,
+            "PVE kit listener is not initialized"
+        );
     }
 
     // Toggle PvP across all loaded PVE dimensions
