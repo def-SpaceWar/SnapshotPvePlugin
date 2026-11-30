@@ -22,7 +22,7 @@ public final class Heavyweight extends PveKit {
     private static final int SHULKER_Y = 65;
     private static final int SHULKER_Z = 4;
 
-    private static final double REDUCTION_HEALTH_THRESHOLD = 16.0; // 8 hearts
+    private static final double REDUCTION_HEALTH_THRESHOLD = .8; // 8 hearts
     private static final double DAMAGE_MULTIPLIER = 0.5;
 
     private static final int STONEWALL_COOLDOWN_TICKS = 20 * 20;
@@ -122,7 +122,7 @@ public final class Heavyweight extends PveKit {
     /** Passive: 50% less damage while above 8 hearts. */
     @Override
     public void onDamageTaken(Player player, EntityDamageByEntityEvent event) {
-        if (player.getHealth() > REDUCTION_HEALTH_THRESHOLD) {
+        if (player.getHealth() / player.getMaxHealth() > REDUCTION_HEALTH_THRESHOLD) {
             event.setDamage(event.getDamage() * DAMAGE_MULTIPLIER);
         }
     }
@@ -166,7 +166,7 @@ public final class Heavyweight extends PveKit {
             new PotionEffect(
                 PotionEffectType.RESISTANCE,
                 STONEWALL_DURATION_TICKS,
-                0
+                1
             )
         );
         return true;
