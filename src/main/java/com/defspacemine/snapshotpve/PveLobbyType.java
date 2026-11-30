@@ -34,6 +34,7 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -1136,11 +1137,50 @@ public class PveLobbyType extends LobbyType {
                         }
                     }
                     unloadLevel();
+                    clearCheckpointRedstone(checkpoint);
 
                     checkpointTellraw();
                 },
                 2L
             );
+        }
+
+        // Radii of the checkpoint zone around the checkpoint location
+        private static final int CHECKPOINT_RADIUS_XZ = 32;
+        private static final int CHECKPOINT_RADIUS_Y = 16;
+
+        // Removes every redstone block in the loaded part of the checkpoint zone
+        private void clearCheckpointRedstone(Location center) {
+            World dimension = center.getWorld();
+            int minY = Math.max(
+                dimension.getMinHeight(),
+                center.getBlockY() - CHECKPOINT_RADIUS_Y
+            );
+            int maxY = Math.min(
+                dimension.getMaxHeight() - 1,
+                center.getBlockY() + CHECKPOINT_RADIUS_Y
+            );
+            for (
+                int x = center.getBlockX() - CHECKPOINT_RADIUS_XZ;
+                x <= center.getBlockX() + CHECKPOINT_RADIUS_XZ;
+                x++
+            ) {
+                for (
+                    int z = center.getBlockZ() - CHECKPOINT_RADIUS_XZ;
+                    z <= center.getBlockZ() + CHECKPOINT_RADIUS_XZ;
+                    z++
+                ) {
+                    if (!dimension.isChunkLoaded(x >> 4, z >> 4)) {
+                        continue;
+                    }
+                    for (int y = minY; y <= maxY; y++) {
+                        Block block = dimension.getBlockAt(x, y, z);
+                        if (block.getType() == Material.REDSTONE_BLOCK) {
+                            block.setType(Material.AIR);
+                        }
+                    }
+                }
+            }
         }
 
         // Back to default lobby rules once the group opts out
@@ -1196,6 +1236,20 @@ public class PveLobbyType extends LobbyType {
                 },
                 2L
             );
+        }
+
+        // Block PVE players in adventure mode from opening or closing trapdoors
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onPlayerInteractTrapdoor(PlayerInteractEvent event) {
+            Player player = event.getPlayer();
+            if (player.getGameMode() != GameMode.ADVENTURE ||
+                !PveDialogue.hasPveTag(player)) {
+                return;
+            }
+            Block block = event.getClickedBlock();
+            if (block != null && block.getType().toString().contains("TRAPDOOR")) {
+                event.setCancelled(true);
+            }
         }
 
         // Unhook the instance and clear its map, timers, and listeners

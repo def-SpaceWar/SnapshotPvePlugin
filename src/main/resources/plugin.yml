@@ -21,6 +21,10 @@ commands:
     description: Execute a command across PVE lobbies with optional filtering.
     usage: /pveexecute <if|unless> tag=<scoreboard-tag> run <command...> OR /pveexecute [if|unless] [inLobby=true|false] [@selector] run <command...>
     permission: snapshotpve.execute
+  pvescale:
+    description: Multiply the chosen mob type in this dimension by a factor based on player count.
+    usage: /pvescale <mob|all>
+    permission: snapshotpve.scale
   pveread:
     description: Run a command when a lectern page matches a condition.
     usage: /pveread <x> <y> <z> <if|unless> page matches <page|range> run <command...>
@@ -99,6 +103,9 @@ permissions:
     default: op
   snapshotpve.execute:
     description: Allows executing commands across PVE lobbies.
+    default: op
+  snapshotpve.scale:
+    description: Allows scaling mobs by player count.
     default: op
   snapshotpve.read:
     description: Allows running commands based on lectern pages.
