@@ -1,10 +1,10 @@
 package com.defspacemine.snapshotpve;
 
+import com.defspacemine.snapshotpve.pvekit.PveKitListener;
 import com.defspacemine.snapshotpvp.SnapshotPvpPlugin;
 import com.defspacemine.snapshotpvp.lobby.LobbyType;
 import com.defspacemine.snapshotpvp.map.GameMapUtil;
 import com.defspacemine.snapshotpvp.scoreboard.GlobalScoreboardManager;
-import com.defspacemine.snapshotpve.pvekit.PveKitListener;
 import com.sk89q.worldedit.math.BlockVector3;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -429,8 +429,8 @@ public class PveLobbyType extends LobbyType {
             if (levelLoaded) {
                 return false;
             }
-            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
-                .getPveKitListener();
+            PveKitListener kitListener =
+                SnapshotPvePlugin.getInstance().getPveKitListener();
 
             if (!checkpointSaved) {
                 List<Player> needKit = playersNeedingKit();
@@ -620,26 +620,29 @@ public class PveLobbyType extends LobbyType {
         // which makes the lobby system call onDestroy and restart the lobby.
         @Override
         public List<Player> getPlayers() {
+            List<Player> players = getLobbyPlayers();
             if (
                 gaveUp && pendingRespawns.isEmpty() && pendingRespawnTasks == 0
             ) {
                 // whenever getPlayers returns null, it sets the lobby to destroy itself, and if people are in it, it works effectively as a reset.
+                players.forEach(p -> {
+                    onLeaveLobby(p);
+                });
                 return null;
             }
-            return getLobbyPlayers();
+            return players;
         }
 
         @Override
         public void onLobbyJoin(Player player) {
             super.onLobbyJoin(player);
-            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
-                .getPveKitListener();
+            PveKitListener kitListener =
+                SnapshotPvePlugin.getInstance().getPveKitListener();
             kitListener.clearPveKitData(player);
-            player.getInventory().setItem(8, kitListener.createKitSelectionItem());
-            if (
-                levelLoaded &&
-                player.getGameMode() != GameMode.SPECTATOR
-            ) {
+            player
+                .getInventory()
+                .setItem(8, kitListener.createKitSelectionItem());
+            if (levelLoaded && player.getGameMode() != GameMode.SPECTATOR) {
                 kitListener.showKits(player);
             }
         }
@@ -971,7 +974,9 @@ public class PveLobbyType extends LobbyType {
             if (
                 !managedWorldNames.contains(player.getWorld().getName()) ||
                 !player.getScoreboardTags().contains("spectatingPVE") ||
-                player.getScoreboardTags().contains(SnapshotPveCamera.ACTIVE_TAG)
+                player
+                    .getScoreboardTags()
+                    .contains(SnapshotPveCamera.ACTIVE_TAG)
             ) {
                 return;
             }
@@ -1243,12 +1248,16 @@ public class PveLobbyType extends LobbyType {
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
         public void onPlayerInteractTrapdoor(PlayerInteractEvent event) {
             Player player = event.getPlayer();
-            if (player.getGameMode() != GameMode.ADVENTURE ||
-                !PveDialogue.hasPveTag(player)) {
+            if (
+                player.getGameMode() != GameMode.ADVENTURE ||
+                !PveDialogue.hasPveTag(player)
+            ) {
                 return;
             }
             Block block = event.getClickedBlock();
-            if (block != null && block.getType().toString().contains("TRAPDOOR")) {
+            if (
+                block != null && block.getType().toString().contains("TRAPDOOR")
+            ) {
                 event.setCancelled(true);
             }
         }
@@ -1279,8 +1288,8 @@ public class PveLobbyType extends LobbyType {
 
         // Playing participants who haven't picked a kit yet
         private List<Player> playersNeedingKit() {
-            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
-                .getPveKitListener();
+            PveKitListener kitListener =
+                SnapshotPvePlugin.getInstance().getPveKitListener();
             return getTeamPlayers()
                 .stream()
                 .filter(player -> player.getGameMode() != GameMode.SPECTATOR)
@@ -1291,8 +1300,8 @@ public class PveLobbyType extends LobbyType {
 
         // Hands out each player's selected kit so it's part of the checkpoint snapshot
         private void giveSelectedKits() {
-            PveKitListener kitListener = SnapshotPvePlugin.getInstance()
-                .getPveKitListener();
+            PveKitListener kitListener =
+                SnapshotPvePlugin.getInstance().getPveKitListener();
             for (Player player : getTeamPlayers()) {
                 if (
                     player.getGameMode() == GameMode.SPECTATOR ||
