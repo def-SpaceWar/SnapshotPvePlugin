@@ -30,6 +30,10 @@ commands:
     description: Run a function or command after a delay.
     usage: /pvewait <delayTicks> <function|#function_tag> OR /pvewait <delayTicks> run <command...>
     permission: snapshotpve.wait
+  pverandom:
+    description: Run a command based on a random number.
+    usage: /pverandom <lowest> <highest> <number> "<command>" [<number> "<command>" ...]
+    permission: snapshotpve.random
   pvecheckpoint:
     description: Broadcast a styled prompt with default Yes/No choices or customizable options.
     usage: >-
@@ -96,6 +100,9 @@ permissions:
     default: op
   snapshotpve.wait:
     description: Allows scheduling commands and Minecraft functions.
+    default: op
+  snapshotpve.random:
+    description: Allows running randomly selected commands.
     default: op
   snapshotpve.particlespiral:
     description: Allows creating rectangular particle spirals.

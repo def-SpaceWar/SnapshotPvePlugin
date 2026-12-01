@@ -121,7 +121,7 @@ public class PveScale implements CommandExecutor {
         return key == null ? null : Registry.ENTITY_TYPE.get(key);
     }
 
-    private static World worldOf(CommandSender sender) {
+    static World worldOf(CommandSender sender) {
         if (sender instanceof ProxiedCommandSender proxied) {
             return worldOf(proxied.getCallee());
         }

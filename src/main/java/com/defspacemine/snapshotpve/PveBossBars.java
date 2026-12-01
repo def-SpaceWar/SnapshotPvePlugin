@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -44,6 +45,7 @@ final class PveBossBars implements CommandExecutor, Listener {
     private final Predicate<Entity> isHunter;
     private final Map<World, List<HunterBar>> hunterBars = new LinkedHashMap<>();
     private final Map<World, List<TimerBar>> timerBars = new LinkedHashMap<>();
+    private final Map<Object, LevelTimer> levelTimers = new LinkedHashMap<>();
     private BukkitTask ticker;
 
     PveBossBars(Plugin plugin) {
@@ -221,9 +223,52 @@ final class PveBossBars implements CommandExecutor, Listener {
         }
     }
 
+    void startLevelTimer(Object lobby, Supplier<List<Player>> players) {
+        stopLevelTimer(lobby);
+        BossBar bar = createBar(new Settings(
+            BarColor.YELLOW, BarStyle.SOLID, ChatColor.GREEN + "Time", null
+        ));
+        LevelTimer timer = new LevelTimer(bar, players);
+        levelTimers.put(lobby, timer);
+        syncLevelTimer(timer);
+        ensureTicker();
+    }
+
+    void stopLevelTimer(Object lobby) {
+        LevelTimer timer = levelTimers.remove(lobby);
+        if (timer != null) {
+            timer.close();
+        }
+        stopTickerIfIdle();
+    }
+
+    private void syncLevelTimer(LevelTimer timer) {
+        for (Player player : timer.syncPlayers(timer.players.get())) {
+            moveBelowTimer(hunterBars, player);
+            moveBelowTimer(timerBars, player);
+        }
+    }
+
+    private static <T extends BarSession> void moveBelowTimer(
+        Map<World, List<T>> sessions, Player player
+    ) {
+        for (List<T> active : sessions.values()) {
+            for (T session : active) {
+                if (session.bar.getPlayers().contains(player)) {
+                    session.bar.removePlayer(player);
+                    session.bar.addPlayer(player);
+                }
+            }
+        }
+    }
+
     void tick() {
         tickSessions(hunterBars);
         tickSessions(timerBars);
+        for (LevelTimer timer : levelTimers.values()) {
+            syncLevelTimer(timer);
+            timer.tick();
+        }
         stopTickerIfIdle();
     }
 
@@ -287,13 +332,15 @@ final class PveBossBars implements CommandExecutor, Listener {
     void stopAll() {
         hunterBars.values().forEach(sessions -> sessions.forEach(BarSession::close));
         timerBars.values().forEach(sessions -> sessions.forEach(BarSession::close));
+        levelTimers.values().forEach(BarSession::close);
         hunterBars.clear();
         timerBars.clear();
+        levelTimers.clear();
         stopTickerIfIdle();
     }
 
     private void stopTickerIfIdle() {
-        if (ticker != null && hunterBars.isEmpty() && timerBars.isEmpty()) {
+        if (ticker != null && hunterBars.isEmpty() && timerBars.isEmpty() && levelTimers.isEmpty()) {
             ticker.cancel();
             ticker = null;
         }
@@ -311,7 +358,7 @@ final class PveBossBars implements CommandExecutor, Listener {
             this.title = title;
         }
 
-        void syncPlayers(List<Player> players) {
+        List<Player> syncPlayers(List<Player> players) {
             Set<Player> desired = new HashSet<>(players);
             for (Player player : new ArrayList<>(bar.getPlayers())) {
                 if (!desired.contains(player)) {
@@ -319,11 +366,14 @@ final class PveBossBars implements CommandExecutor, Listener {
                 }
             }
             Set<Player> existing = new HashSet<>(bar.getPlayers());
+            List<Player> added = new ArrayList<>();
             for (Player player : desired) {
                 if (!existing.contains(player)) {
                     bar.addPlayer(player);
+                    added.add(player);
                 }
             }
+            return added;
         }
 
         void tick() {}
@@ -337,6 +387,33 @@ final class PveBossBars implements CommandExecutor, Listener {
                 closed = true;
                 bar.removeAll();
             }
+        }
+    }
+
+    static final class LevelTimer extends BarSession {
+        private final Supplier<List<Player>> players;
+        private long elapsed;
+
+        LevelTimer(BossBar bar, Supplier<List<Player>> players) {
+            super(bar, ChatColor.GREEN + "Time");
+            this.players = players;
+            bar.setProgress(1.0);
+            update();
+        }
+
+        @Override
+        void tick() {
+            elapsed++;
+            if (elapsed % 20 == 0) {
+                update();
+            }
+        }
+
+        private void update() {
+            long seconds = elapsed / 20;
+            bar.setTitle(title + " (" + String.format(
+                Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60
+            ) + ")");
         }
     }
 
