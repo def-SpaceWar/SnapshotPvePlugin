@@ -1,11 +1,17 @@
 package com.defspacemine.snapshotpve;
 
 import com.defspacemine.snapshotpvp.SnapshotPvpPlugin;
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.logging.Level;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
@@ -14,31 +20,31 @@ import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.command.BlockCommandSender;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ProxiedCommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.Mob;
-import org.bukkit.entity.Slime;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Slime;
+import org.bukkit.event.entity.CreatureSpawnEvent;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scoreboard.Team;
 
-/**
- * Scales the mob count in the executing command block's dimension by the
- * number of players: /pvescale
- */
-public class PveScale implements CommandExecutor {
+/** Scales newly eligible hunters in the command's execution world. */
+public class PveScale implements BasicCommand {
+    private final Plugin plugin;
+    private final NamespacedKey processedKey;
+
+    PveScale(Plugin plugin) {
+        this.plugin = plugin;
+        this.processedKey = new NamespacedKey(plugin, "pvescale_processed");
+    }
 
     @Override
-    public boolean onCommand(
-        CommandSender sender,
-        Command command,
-        String label,
-        String[] args
-    ) {
+    public void execute(CommandSourceStack source, String[] args) {
+        CommandSender sender = source.getSender();
         if (args.length != 1) {
             sender.sendMessage(
                 Component.text(
@@ -46,28 +52,29 @@ public class PveScale implements CommandExecutor {
                     NamedTextColor.RED
                 )
             );
-            return true;
+            return;
         }
         boolean all = args[0].equalsIgnoreCase("all");
         EntityType type = all ? null : parseType(args[0]);
-        if (!all && type == null) {
+        if (!all && (type == null || type.getEntityClass() == null
+            || !Mob.class.isAssignableFrom(type.getEntityClass()))) {
             sender.sendMessage(
                 Component.text(
                     "Unknown mob type: " + args[0],
                     NamedTextColor.RED
                 )
             );
-            return true;
+            return;
         }
-        World world = worldOf(sender);
+        World world = source.getLocation().getWorld();
         if (world == null) {
             sender.sendMessage(
                 Component.text(
-                    "Run /pvescale from a command block or entity.",
+                    "The command has no execution world.",
                     NamedTextColor.RED
                 )
             );
-            return true;
+            return;
         }
 
         int players = countPlayers(world);
@@ -75,13 +82,25 @@ public class PveScale implements CommandExecutor {
             world.getEntitiesByClass(Mob.class)
         );
         originals.removeIf(
-            mob -> !mob.isValid() || (!all && mob.getType() != type)
+            mob -> !isEligible(mob, type, processedKey, SnapshotPvpPlugin.getTeamE(mob))
         );
-        int extras = extraMobs(originals.size(), players);
-        for (int i = 0; i < extras; i++) {
-            duplicate(originals.get(i % originals.size()));
+        Team hunter = originals.isEmpty()
+            ? null
+            : Bukkit.getScoreboardManager().getMainScoreboard().getTeam("hunter");
+        if (!originals.isEmpty() && hunter == null) {
+            sender.sendMessage(Component.text("The hunter team does not exist.", NamedTextColor.RED));
+            return;
         }
 
+        int extras;
+        try {
+            extras = scaleBatch(originals, players, processedKey,
+                mob -> duplicate(mob, hunter, processedKey), PveScale::removeCopy);
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            plugin.getLogger().log(Level.WARNING, "Could not scale PVE mobs", exception);
+            sender.sendMessage(Component.text("Could not scale PVE mobs: " + exception.getMessage(), NamedTextColor.RED));
+            return;
+        }
         sender.sendMessage(
             Component.text(
                 "Scaled " +
@@ -94,7 +113,11 @@ public class PveScale implements CommandExecutor {
                 NamedTextColor.GREEN
             )
         );
-        return true;
+    }
+
+    @Override
+    public String permission() {
+        return "snapshotpve.scale";
     }
 
     /** Scale in percent for a player count; 1 player leaves mobs unchanged */
@@ -111,7 +134,53 @@ public class PveScale implements CommandExecutor {
 
     /** Duplicates to add so the total is floor(mobs * scale) */
     static int extraMobs(int mobs, int players) {
-        return mobs * scalePercent(players) / 100 - mobs;
+        long extra = (long) mobs * scalePercent(players) / 100 - mobs;
+        if (extra > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException("Too many mobs to scale.");
+        }
+        return (int) extra;
+    }
+
+    static boolean isEligible(Mob mob, EntityType type, NamespacedKey key, Team team) {
+        return mob.isValid()
+            && !mob.isDead()
+            && (type == null || mob.getType() == type)
+            && team != null
+            && team.getName().equals("hunter")
+            && !mob.getPersistentDataContainer().has(key, PersistentDataType.BYTE);
+    }
+
+    static int scaleBatch(
+        List<Mob> originals,
+        int players,
+        NamespacedKey key,
+        Function<Mob, Mob> spawnCopy,
+        Consumer<Mob> removeCopy
+    ) {
+        int extras = extraMobs(originals.size(), players);
+        List<Mob> marked = new ArrayList<>();
+        List<Mob> copies = new ArrayList<>();
+        boolean complete = false;
+        try {
+            for (Mob original : originals) {
+                original.getPersistentDataContainer().set(key, PersistentDataType.BYTE, (byte) 1);
+                marked.add(original);
+            }
+            for (int i = 0; i < extras; i++) {
+                copies.add(spawnCopy.apply(originals.get(i % originals.size())));
+            }
+            complete = true;
+            return copies.size();
+        } finally {
+            if (!complete) {
+                for (Mob copy : copies) {
+                    removeCopy.accept(copy);
+                }
+                for (Mob original : marked) {
+                    original.getPersistentDataContainer().remove(key);
+                }
+            }
+        }
     }
 
     private static EntityType parseType(String name) {
@@ -150,17 +219,51 @@ public class PveScale implements CommandExecutor {
         return count;
     }
 
-    // The copy keeps position, equipment and tags; teams, attributes (incl.
-    // size scale), health and slime size are re-applied explicitly
-    private static void duplicate(Mob original) {
-        Entity copy = original.copy(original.getLocation());
-        if (copy instanceof Mob clone) {
+    private static Mob duplicate(Mob original, Team hunterTeam, NamespacedKey key) {
+        Entity copy = original.copy();
+        boolean spawned = false;
+        try {
+            if (!(copy instanceof Mob clone)) {
+                throw new IllegalStateException("The copied entity is not a mob.");
+            }
+            detachPassengers(clone, PveScale::removeCopyTree);
+            clone.getPersistentDataContainer().set(key, PersistentDataType.BYTE, (byte) 1);
             copyStats(original, clone);
+            hunterTeam.addEntity(clone);
+            if (!clone.spawnAt(original.getLocation(), CreatureSpawnEvent.SpawnReason.CUSTOM)
+                || !clone.isInWorld()) {
+                throw new IllegalStateException("A mob spawn was cancelled.");
+            }
+            hunterTeam.addEntity(clone);
+            spawned = true;
+            return clone;
+        } finally {
+            if (!spawned) {
+                removeCopyTree(copy);
+            }
         }
-        Team team = SnapshotPvpPlugin.getTeamE(original);
+    }
+
+    static void detachPassengers(Entity copy, Consumer<Entity> discard) {
+        for (Entity passenger : new ArrayList<>(copy.getPassengers())) {
+            if (!copy.removePassenger(passenger)) {
+                throw new IllegalStateException("Could not detach a copied passenger.");
+            }
+            discard.accept(passenger);
+        }
+    }
+
+    private static void removeCopyTree(Entity copy) {
+        detachPassengers(copy, PveScale::removeCopyTree);
+        removeCopy(copy);
+    }
+
+    private static void removeCopy(Entity copy) {
+        Team team = SnapshotPvpPlugin.getTeamE(copy);
         if (team != null) {
-            team.addEntity(copy);
+            team.removeEntity(copy);
         }
+        copy.remove();
     }
 
     private static void copyStats(Mob original, Mob clone) {
@@ -175,7 +278,11 @@ public class PveScale implements CommandExecutor {
             }
             to.setBaseValue(from.getBaseValue());
             for (AttributeModifier modifier : from.getModifiers()) {
-                if (!to.getModifiers().contains(modifier)) {
+                AttributeModifier existing = to.getModifier(modifier.getKey());
+                if (!modifier.equals(existing)) {
+                    if (existing != null) {
+                        to.removeModifier(existing);
+                    }
                     to.addModifier(modifier);
                 }
             }

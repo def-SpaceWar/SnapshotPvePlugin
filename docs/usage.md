@@ -116,11 +116,54 @@ explicitly. If the camera reaches a chunk not yet sent to the player, visible pl
 to hidden mode for the rest of that session, removes the copy, and stages the player as usual.
 This copy is only visible to its own viewer and is removed when playback ends.
 
+### Scaling mobs
+
+`/pvescale <mob|all>` scales matching, living, loaded mobs on the `hunter` team in
+the command's execution world, based on the number of non-spectator players in its PVE
+lobby (or in that world outside a lobby). Each mob is scaled only once, including when
+there are zero or one players; later executions scale only newly eligible mobs.
+Copies join `hunter`, and copied passengers are detached so they do not inflate the
+count. Originals retain their mounts and team. On a cancelled spawn, the current
+batch is rolled back and can be retried.
+It honors `/execute in` and requires `snapshotpve.scale` (operators by default).
+
+### PVE bosses
+
+```text
+/pveboss 1 100 64 -30
+/pveboss 1 ~ ~1 ~ {Health:40.0f,Tags:["custom"]}
+```
+
+`/pveboss <level> <x> <y> <z> [snbt]` spawns the level 1 Keyholder zombie in the
+sender's world. Coordinates accept numbers or `~` offsets. Run it as a player, entity,
+or command block. The highest `difficulty0` through `difficulty4` tag on players in
+that world selects debug, easy, normal, hard, or ascended equipment respectively; no
+boss spawns without one. Level 1 is the only supported level.
+
+| Difficulty | Main hand | Chestplate | Leggings | Boots |
+| --- | --- | --- | --- | --- |
+| Debug | Tripwire hook | None | None | Netherite, amethyst bolt |
+| Easy | Tripwire hook | Gold, amethyst eye | Iron, resin silence | Gold, resin sentry |
+| Normal | Trial key | Iron, resin eye | Gold, resin silence | Iron, amethyst bolt |
+| Hard | Trial key | Diamond, amethyst eye | Iron, resin silence | Diamond, amethyst flow |
+| Ascended | Ominous trial key | Netherite, amethyst eye | Netherite, amethyst silence | Netherite, amethyst flow |
+
+All difficulties use a gold helmet with quartz coast trim. Every occupied armor slot
+glints without adding enchantment effects, including armor supplied through SNBT.
+
+The Keyholder joins the `hunter` scoreboard team and receives the `keyholder` tag.
+It is named **The Keyholder** in dark green by default. Optional entity SNBT merges
+with its defaults, so it can override the name or equipment and add other data; it
+cannot change the entity type or remove the required tag or team. The `hunter` team
+must already exist. The command requires `snapshotpve.boss` (operators by default).
+
 ### PVE boss bars
 
 ```text
 /pvestandardbossbar RED SEGMENTED_10 GOLD BOLD Hunters remaining
 /pvestandardbossbar add PURPLE SOLID WHITE NONE More hunters
+/pvestandardbossbar health @e[tag=keyholder,team=hunter,type=minecraft:zombie,limit=1,sort=nearest] show GREEN SOLID DARK_GREEN BOLD The Keyholder
+/pvestandardbossbar add health @e[tag=secretboss] hide PURPLE SOLID WHITE NONE Unknown boss
 /pvetimerbossbar 1200 down BLUE SOLID WHITE NONE Time remaining
 /pvetimerbossbar add 600 up GREEN SOLID WHITE NONE Time elapsed
 /pvetimerbossbar 600 up GREEN SEGMENTED_20 YELLOW BOLD world=pvelobby0 Time elapsed
@@ -132,6 +175,19 @@ specified by `world=`. The title shows remaining/initial hunters and the bar dec
 die. Later spawns are not counted; removing, unloading, or changing the team of a captured entity
 does not count as a death. If no hunters are present, no bar is created. The bar disappears when
 all captured hunters have died.
+
+`/pvestandardbossbar [add] health <selector> <show|hide> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] [title...]`
+re-evaluates the Minecraft selector every tick using the command sender as its source. Living
+matches in the selected world contribute their current health and maximum health; the bar shows
+their combined health divided by their combined maximum health. Healing, changes to maximum health,
+new matches, and entities leaving the selection all affect the next update. Because the maximum is
+also recalculated, the bar can rise when a damaged entity stops matching. It closes when no living
+matches remain or their combined health reaches zero. No bar is created if the initial selection
+has no living entities with health. `show` includes the numeric health and maximum in the title;
+`hide` omits those numbers (the bar's fill still reveals the approximate health fraction). The
+optional title defaults to `Health`. Selector distance and sorting use the sender's selector
+context, not `world=`; the latter controls viewers and filters the selected entities. Changing
+the sender's location can therefore change which entities match.
 
 `/pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>`
 shows elapsed or remaining time as minutes:seconds and fills or drains over the specified duration
@@ -146,10 +202,13 @@ Minecraft's named colors, and text style accepts `NONE`, `BOLD`, `ITALIC`, `UNDE
 Both bars work in any loaded world. They are shown to players in the selected world, including
 later arrivals, and removed from players who leave it. Add `add` immediately after either command
 name to keep existing bars and display another. Without `add`, the new bar replaces all bars of
-the same type in that world; bars of the other type are unaffected. Bars are also removed
+the same type in that world (hunter-count and health bars are both standard bars); bars of
+the other type are unaffected. Bars are also removed
 when their world unloads or the plugin stops. By default, the sender's player, entity, or
 command-block world is selected; use `world=<world>` before the title when running from console
-or to select another loaded world. Both commands require `snapshotpve.bossbar` (operators by default).
+or to select another loaded world. When a participant dies and the checkpoint flow starts, both
+types of command-created bar are removed from that lobby's worlds; bars in other lobbies remain.
+Both commands require `snapshotpve.bossbar` (operators by default).
 
 ### Delayed commands and Minecraft functions
 

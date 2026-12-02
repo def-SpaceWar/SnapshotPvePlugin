@@ -11,11 +11,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToDoubleFunction;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
@@ -23,6 +27,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -36,14 +41,17 @@ import org.bukkit.scheduler.BukkitTask;
 final class PveBossBars implements CommandExecutor, Listener {
     private static final String STANDARD_USAGE =
         "Usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> "
-            + "<text-style|NONE> [world=<world>] <title...>";
+            + "<text-style|NONE> [world=<world>] <title...> OR "
+            + "/pvestandardbossbar [add] health <selector> <show|hide> <bar-color> <bar-style> "
+            + "<text-color> <text-style|NONE> [world=<world>] [title...]";
     private static final String TIMER_USAGE =
         "Usage: /pvetimerbossbar [add] <ticks> <up|down> <bar-color> <bar-style> "
             + "<text-color> <text-style|NONE> [world=<world>] <title...>";
 
     private final Plugin plugin;
     private final Predicate<Entity> isHunter;
-    private final Map<World, List<HunterBar>> hunterBars = new LinkedHashMap<>();
+    private final ToDoubleFunction<LivingEntity> maximumHealth;
+    private final Map<World, List<BarSession>> hunterBars = new LinkedHashMap<>();
     private final Map<World, List<TimerBar>> timerBars = new LinkedHashMap<>();
     private final Map<Object, LevelTimer> levelTimers = new LinkedHashMap<>();
     private BukkitTask ticker;
@@ -56,8 +64,15 @@ final class PveBossBars implements CommandExecutor, Listener {
     }
 
     PveBossBars(Plugin plugin, Predicate<Entity> isHunter) {
+        this(plugin, isHunter, PveBossBars::maximumHealth);
+    }
+
+    PveBossBars(
+        Plugin plugin, Predicate<Entity> isHunter, ToDoubleFunction<LivingEntity> maximumHealth
+    ) {
         this.plugin = plugin;
         this.isHunter = isHunter;
+        this.maximumHealth = maximumHealth;
     }
 
     @Override
@@ -69,6 +84,12 @@ final class PveBossBars implements CommandExecutor, Listener {
         boolean timer = command.getName().equalsIgnoreCase("pvetimerbossbar");
         boolean add = args.length > 0 && args[0].equalsIgnoreCase("add");
         int commandOffset = add ? 1 : 0;
+        boolean health = !timer && args.length > commandOffset
+            && args[commandOffset].equalsIgnoreCase("health");
+        if (health) {
+            startHealthBar(sender, args, commandOffset, add);
+            return true;
+        }
         int settingsOffset = commandOffset + (timer ? 2 : 0);
         if (args.length < settingsOffset + 5) {
             sender.sendMessage(timer ? TIMER_USAGE : STANDARD_USAGE);
@@ -103,6 +124,41 @@ final class PveBossBars implements CommandExecutor, Listener {
         return true;
     }
 
+    private void startHealthBar(CommandSender sender, String[] args, int offset, boolean add) {
+        if (args.length < offset + 7) {
+            sender.sendMessage(STANDARD_USAGE);
+            return;
+        }
+        try {
+            String selector = args[offset + 1];
+            boolean showHealth = switch (args[offset + 2].toLowerCase(Locale.ROOT)) {
+                case "show" -> true;
+                case "hide" -> false;
+                default -> throw new IllegalArgumentException("Health visibility must be show or hide.");
+            };
+            Settings settings = parseSettings(args, offset + 3, "Health");
+            World world = resolveWorld(sender, settings.worldName());
+            Supplier<HealthTotals> select = () -> healthTotals(
+                plugin.getServer().selectEntities(sender, selector), world, maximumHealth
+            );
+            HealthTotals initial = select.get();
+            if (initial.maximum() <= 0 || initial.health() <= 0) {
+                sender.sendMessage("There are no living entities with health in the selected world.");
+                return;
+            }
+            BossBar bar = createBar(settings);
+            HealthBar session = new HealthBar(bar, settings.title(), showHealth, select, initial, message -> {
+                plugin.getLogger().warning("PVE health boss bar stopped: " + message);
+                sender.sendMessage("PVE health boss bar stopped: " + message);
+            });
+            startBar(hunterBars, world, session, add);
+            session.syncPlayers(world.getPlayers());
+            ensureTicker();
+        } catch (IllegalArgumentException exception) {
+            sender.sendMessage("PVE boss bar error: " + exception.getMessage());
+        }
+    }
+
     private BossBar createBar(Settings settings) {
         BossBar bar = plugin.getServer().createBossBar(
             settings.title(), settings.color(), settings.style()
@@ -132,6 +188,10 @@ final class PveBossBars implements CommandExecutor, Listener {
     }
 
     static Settings parseSettings(String[] args, int offset) {
+        return parseSettings(args, offset, null);
+    }
+
+    static Settings parseSettings(String[] args, int offset, String defaultTitle) {
         BarColor color;
         BarStyle style;
         ChatColor textColor;
@@ -156,7 +216,7 @@ final class PveBossBars implements CommandExecutor, Listener {
         }
         int titleIndex = offset + 4;
         String worldName = null;
-        if (args[titleIndex].regionMatches(true, 0, "world=", 0, 6)) {
+        if (titleIndex < args.length && args[titleIndex].regionMatches(true, 0, "world=", 0, 6)) {
             worldName = args[titleIndex].substring(6);
             if (worldName.isBlank()) {
                 throw new IllegalArgumentException("Provide a world name after world=.");
@@ -164,7 +224,13 @@ final class PveBossBars implements CommandExecutor, Listener {
             titleIndex++;
         }
         if (titleIndex >= args.length) {
-            throw new IllegalArgumentException("Provide a boss bar title.");
+            if (defaultTitle == null) {
+                throw new IllegalArgumentException("Provide a boss bar title.");
+            }
+            return new Settings(
+                color, style, textColor.toString() + (textStyle == null ? "" : textStyle) + defaultTitle,
+                worldName
+            );
         }
         String title = String.join(" ", Arrays.copyOfRange(args, titleIndex, args.length)).trim();
         if (title.isEmpty()) {
@@ -196,11 +262,39 @@ final class PveBossBars implements CommandExecutor, Listener {
     static Set<UUID> findHunters(World world, Predicate<Entity> isHunter) {
         Set<UUID> hunters = new HashSet<>();
         for (Entity entity : world.getEntities()) {
-            if (entity instanceof LivingEntity living && !living.isDead() && isHunter.test(entity)) {
+            if (
+                entity instanceof LivingEntity living &&
+                !living.isDead() &&
+                entity.getType() != EntityType.CREAKING &&
+                isHunter.test(entity)
+            ) {
                 hunters.add(entity.getUniqueId());
             }
         }
         return hunters;
+    }
+
+    static HealthTotals healthTotals(
+        List<Entity> selected, World world, ToDoubleFunction<LivingEntity> maximumHealth
+    ) {
+        double health = 0;
+        double maximum = 0;
+        for (Entity entity : selected) {
+            if (!(entity instanceof LivingEntity living) || living.isDead() || !world.equals(entity.getWorld())) {
+                continue;
+            }
+            health += living.getHealth();
+            maximum += maximumHealth.applyAsDouble(living);
+        }
+        return new HealthTotals(health, maximum);
+    }
+
+    private static double maximumHealth(LivingEntity living) {
+        AttributeInstance attribute = living.getAttribute(Attribute.MAX_HEALTH);
+        if (attribute == null) {
+            throw new IllegalArgumentException("A selected living entity has no maximum health attribute.");
+        }
+        return attribute.getValue();
     }
 
     static <K, T extends BarSession> void startBar(
@@ -297,13 +391,15 @@ final class PveBossBars implements CommandExecutor, Listener {
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityDeath(EntityDeathEvent event) {
         UUID entityId = event.getEntity().getUniqueId();
-        Iterator<List<HunterBar>> iterator = hunterBars.values().iterator();
+        Iterator<List<BarSession>> iterator = hunterBars.values().iterator();
         while (iterator.hasNext()) {
-            List<HunterBar> sessions = iterator.next();
-            Iterator<HunterBar> active = sessions.iterator();
+            List<BarSession> sessions = iterator.next();
+            Iterator<BarSession> active = sessions.iterator();
             while (active.hasNext()) {
-                HunterBar session = active.next();
-                session.onDeath(entityId);
+                BarSession session = active.next();
+                if (session instanceof HunterBar hunter) {
+                    hunter.onDeath(entityId);
+                }
                 if (session.closed()) {
                     active.remove();
                 }
@@ -317,16 +413,26 @@ final class PveBossBars implements CommandExecutor, Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldUnload(WorldUnloadEvent event) {
-        World world = event.getWorld();
-        List<HunterBar> hunters = hunterBars.remove(world);
-        List<TimerBar> timers = timerBars.remove(world);
-        if (hunters != null) {
-            hunters.forEach(BarSession::close);
-        }
-        if (timers != null) {
-            timers.forEach(BarSession::close);
-        }
+        stopCommandBars(event.getWorld()::equals);
+    }
+
+    void stopCommandBars(Predicate<World> worldFilter) {
+        stopMatching(hunterBars, worldFilter);
+        stopMatching(timerBars, worldFilter);
         stopTickerIfIdle();
+    }
+
+    private static <T extends BarSession> void stopMatching(
+        Map<World, List<T>> sessions, Predicate<World> worldFilter
+    ) {
+        Iterator<Map.Entry<World, List<T>>> iterator = sessions.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Map.Entry<World, List<T>> entry = iterator.next();
+            if (worldFilter.test(entry.getKey())) {
+                entry.getValue().forEach(BarSession::close);
+                iterator.remove();
+            }
+        }
     }
 
     void stopAll() {
@@ -347,6 +453,8 @@ final class PveBossBars implements CommandExecutor, Listener {
     }
 
     record Settings(BarColor color, BarStyle style, String title, String worldName) {}
+
+    record HealthTotals(double health, double maximum) {}
 
     abstract static class BarSession {
         final BossBar bar;
@@ -444,6 +552,48 @@ final class PveBossBars implements CommandExecutor, Listener {
         private void update() {
             bar.setTitle(title + " (" + remaining.size() + "/" + total + ")");
             bar.setProgress((double) remaining.size() / total);
+        }
+    }
+
+    static final class HealthBar extends BarSession {
+        private final boolean showHealth;
+        private final Supplier<HealthTotals> select;
+        private final Consumer<String> reportError;
+
+        HealthBar(
+            BossBar bar, String title, boolean showHealth, Supplier<HealthTotals> select,
+            HealthTotals initial, Consumer<String> reportError
+        ) {
+            super(bar, title);
+            this.showHealth = showHealth;
+            this.select = select;
+            this.reportError = reportError;
+            update(initial);
+        }
+
+        @Override
+        void tick() {
+            if (closed()) {
+                return;
+            }
+            try {
+                HealthTotals totals = select.get();
+                if (totals.maximum() <= 0 || totals.health() <= 0) {
+                    close();
+                } else {
+                    update(totals);
+                }
+            } catch (IllegalArgumentException exception) {
+                close();
+                reportError.accept(exception.getMessage());
+            }
+        }
+
+        private void update(HealthTotals totals) {
+            bar.setTitle(showHealth
+                ? title + String.format(Locale.ROOT, " (%.1f/%.1f HP)", totals.health(), totals.maximum())
+                : title);
+            bar.setProgress(Math.max(0, Math.min(1, totals.health() / totals.maximum())));
         }
     }
 

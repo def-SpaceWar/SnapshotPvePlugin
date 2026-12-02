@@ -25,17 +25,17 @@ commands:
     description: Execute a command across PVE lobbies with optional filtering.
     usage: /pveexecute <if|unless> tag=<scoreboard-tag> run <command...> OR /pveexecute [if|unless] [inLobby=true|false] [@selector] run <command...>
     permission: snapshotpve.execute
-  pvescale:
-    description: Multiply the chosen mob type in this dimension by a factor based on player count.
-    usage: /pvescale <mob|all>
-    permission: snapshotpve.scale
+  pveboss:
+    description: Spawn a level-specific PVE boss.
+    usage: /pveboss <level> <x> <y> <z> [snbt]
+    permission: snapshotpve.boss
   pveread:
     description: Run a command when a lectern page matches a condition.
     usage: /pveread <x> <y> <z> <if|unless> page matches <page|range> run <command...>
     permission: snapshotpve.read
   pvestandardbossbar:
-    description: Display a hunter progress bar for a world.
-    usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...>
+    description: Display a hunter count or selector health bar for a world.
+    usage: /pvestandardbossbar [add] <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] <title...> OR /pvestandardbossbar [add] health <selector> <show|hide> <bar-color> <bar-style> <text-color> <text-style|NONE> [world=<world>] [title...]
     permission: snapshotpve.bossbar
   pvetimerbossbar:
     description: Display a timed progress bar for a world.
@@ -113,6 +113,9 @@ permissions:
     default: op
   snapshotpve.scale:
     description: Allows scaling mobs by player count.
+    default: op
+  snapshotpve.boss:
+    description: Allows spawning PVE bosses with optional entity data.
     default: op
   snapshotpve.read:
     description: Allows running commands based on lectern pages.

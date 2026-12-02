@@ -23,6 +23,7 @@ import org.bukkit.boss.BossBar;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityDeathEvent;
@@ -180,10 +181,15 @@ class PveBossBarsTest {
     }
 
     private static LivingEntity livingEntity(UUID id, boolean dead) {
+        return livingEntity(id, dead, EntityType.ZOMBIE);
+    }
+
+    private static LivingEntity livingEntity(UUID id, boolean dead, EntityType type) {
         return (LivingEntity) Proxy.newProxyInstance(LivingEntity.class.getClassLoader(),
             new Class<?>[] {LivingEntity.class}, (proxy, method, args) -> switch (method.getName()) {
                 case "getUniqueId" -> id;
                 case "isDead" -> dead;
+                case "getType" -> type;
                 default -> throw new AssertionError("Unexpected entity method: " + method.getName());
             });
     }
@@ -316,9 +322,29 @@ class PveBossBarsTest {
         assertEquals(1, created.get(6).removals);
         assertEquals(0, created.get(2).removals);
         assertEquals(0, cancellations[0]);
+
+        World thirdWorld = world(List.of(livingEntity(UUID.randomUUID(), false)));
+        Player third = sender(thirdWorld);
+        bars.onCommand(first, standard, "pvestandardbossbar", standardArgs);
+        bars.onCommand(first, timer, "pvetimerbossbar", timerArgs);
+        bars.onCommand(third, standard, "pvestandardbossbar", standardArgs);
+        bars.onCommand(third, timer, "pvetimerbossbar", timerArgs);
+        Object lobby = new Object();
+        bars.startLevelTimer(lobby, () -> firstPlayers);
+        bars.stopCommandBars(world -> world == firstWorld || world == thirdWorld);
+        bars.stopCommandBars(world -> world == firstWorld || world == thirdWorld);
+        for (int i = 7; i <= 10; i++) {
+            assertEquals(1, created.get(i).removals);
+        }
+        assertEquals(0, created.get(2).removals);
+        assertEquals(0, created.get(3).removals);
+        assertEquals(0, created.get(11).removals);
+        bars.tick();
+        assertEquals(0, cancellations[0]);
         bars.stopAll();
         assertEquals(1, created.get(2).removals);
         assertEquals(1, created.get(3).removals);
+        assertEquals(1, created.get(11).removals);
         assertEquals(1, cancellations[0]);
     }
 
@@ -366,6 +392,21 @@ class PveBossBarsTest {
     }
 
     @Test
+    void hunterSnapshotExcludesCreakings() {
+        UUID hunterId = UUID.randomUUID();
+        UUID creakingId = UUID.randomUUID();
+        World world = world(List.of(
+            livingEntity(hunterId, false),
+            livingEntity(creakingId, false, EntityType.CREAKING)
+        ));
+
+        assertEquals(
+            Set.of(hunterId),
+            PveBossBars.findHunters(world, entity -> true)
+        );
+    }
+
+    @Test
     void hunterBarTracksOnlyInitialDeathsAndUpdatesViewers() {
         FakeBar fake = new FakeBar();
         UUID first = UUID.randomUUID();
@@ -393,6 +434,147 @@ class PveBossBarsTest {
         assertTrue(fake.players.isEmpty());
         bar.close();
         assertEquals(1, fake.removals);
+    }
+
+    @Test
+    void healthBarsReevaluateSelectionAndShareStandardBarLifecycle() {
+        List<Player> players = new ArrayList<>();
+        World world = world(List.of(livingEntity(UUID.randomUUID(), false)), players);
+        World otherWorld = world(List.of());
+        Player player = sender(world);
+        players.add(player);
+        double[] firstHealth = {10, 20};
+        double[] secondHealth = {30, 40};
+        LivingEntity first = healthEntity(world, firstHealth);
+        LivingEntity second = healthEntity(world, secondHealth);
+        LivingEntity foreign = healthEntity(otherWorld, new double[] {100, 100});
+        Map<LivingEntity, double[]> healthValues = Map.of(first, firstHealth, second, secondHealth);
+        List<Entity> selected = new ArrayList<>(List.of(first, second, foreign));
+        List<FakeBar> created = new ArrayList<>();
+        int[] cancellations = {0};
+        BukkitTask task = (BukkitTask) Proxy.newProxyInstance(BukkitTask.class.getClassLoader(),
+            new Class<?>[] {BukkitTask.class}, (proxy, method, args) -> {
+                if (method.getName().equals("cancel")) {
+                    cancellations[0]++;
+                    return null;
+                }
+                throw new AssertionError(method.getName());
+            });
+        BukkitScheduler scheduler = (BukkitScheduler) Proxy.newProxyInstance(
+            BukkitScheduler.class.getClassLoader(), new Class<?>[] {BukkitScheduler.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("runTaskTimer")) {
+                    return task;
+                }
+                throw new AssertionError(method.getName());
+            });
+        Server server = (Server) Proxy.newProxyInstance(Server.class.getClassLoader(),
+            new Class<?>[] {Server.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "selectEntities" -> {
+                    assertSame(player, args[0]);
+                    assertEquals("@e[tag=boss]", args[1]);
+                    yield List.copyOf(selected);
+                }
+                case "createBossBar" -> {
+                    FakeBar fake = new FakeBar();
+                    created.add(fake);
+                    yield fake.bar;
+                }
+                case "getScheduler" -> scheduler;
+                default -> throw new AssertionError(method.getName());
+            });
+        Plugin plugin = (Plugin) Proxy.newProxyInstance(Plugin.class.getClassLoader(),
+            new Class<?>[] {Plugin.class}, (proxy, method, args) -> {
+                if (method.getName().equals("getServer")) {
+                    return server;
+                }
+                throw new AssertionError(method.getName());
+            });
+        PveBossBars bars = new PveBossBars(plugin, entity -> true, entity -> healthValues.get(entity)[1]);
+        Command standard = command("pvestandardbossbar");
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"health", "@e[tag=boss]", "show", "RED", "SOLID", "WHITE", "NONE", "Boss"});
+        FakeBar shown = created.get(0);
+        assertEquals(ChatColor.WHITE + "Boss (40.0/60.0 HP)", shown.title);
+        assertEquals(40.0 / 60, shown.progress, 0.000001);
+        assertEquals(List.of(player), shown.players);
+
+        firstHealth[0] = 20;
+        secondHealth[0] = 10;
+        bars.tick();
+        assertEquals(ChatColor.WHITE + "Boss (30.0/60.0 HP)", shown.title);
+        assertEquals(0.5, shown.progress, 0.000001);
+        selected.remove(first);
+        bars.tick();
+        assertEquals(ChatColor.WHITE + "Boss (10.0/40.0 HP)", shown.title);
+        assertEquals(0.25, shown.progress, 0.000001);
+        secondHealth[1] = 20;
+        bars.tick();
+        assertEquals(0.5, shown.progress, 0.000001);
+
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"add", "health", "@e[tag=boss]", "hide", "PURPLE", "SOLID", "WHITE", "NONE"});
+        FakeBar hidden = created.get(1);
+        assertEquals(ChatColor.WHITE + "Health", hidden.title);
+        assertEquals(0.5, hidden.progress, 0.000001);
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"RED", "SOLID", "WHITE", "NONE", "Hunters"});
+        assertEquals(1, shown.removals);
+        assertEquals(1, hidden.removals);
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"health", "@e[tag=boss]", "show", "RED", "SOLID", "WHITE", "NONE"});
+        assertEquals(1, created.get(2).removals);
+        selected.clear();
+        bars.tick();
+        assertEquals(1, created.get(3).removals);
+        assertEquals(1, cancellations[0]);
+        selected.add(second);
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"health", "@e[tag=boss]", "show", "RED", "SOLID", "WHITE", "NONE"});
+        bars.stopCommandBars(world::equals);
+        assertEquals(1, created.get(4).removals);
+        bars.onCommand(player, standard, "pvestandardbossbar",
+            new String[] {"health", "@e[tag=boss]", "show", "RED", "SOLID", "WHITE", "NONE"});
+        bars.onWorldUnload(new WorldUnloadEvent(world));
+        assertEquals(1, created.get(5).removals);
+    }
+
+    @Test
+    void healthBarsCloseAtZeroAndReportSelectorFailures() {
+        FakeBar zero = new FakeBar();
+        PveBossBars.HealthBar empty = new PveBossBars.HealthBar(
+            zero.bar, "Boss", true, () -> new PveBossBars.HealthTotals(0, 20),
+            new PveBossBars.HealthTotals(10, 20), message -> {
+                throw new AssertionError(message);
+            }
+        );
+        empty.tick();
+        assertTrue(empty.closed());
+        assertEquals(1, zero.removals);
+
+        FakeBar failed = new FakeBar();
+        List<String> errors = new ArrayList<>();
+        PveBossBars.HealthBar invalid = new PveBossBars.HealthBar(
+            failed.bar, "Boss", false, () -> {
+                throw new IllegalArgumentException("Invalid selector");
+            }, new PveBossBars.HealthTotals(10, 20), errors::add
+        );
+        invalid.tick();
+        assertTrue(invalid.closed());
+        assertEquals(List.of("Invalid selector"), errors);
+        assertEquals(1, failed.removals);
+    }
+
+    private static LivingEntity healthEntity(World world, double[] values) {
+        return (LivingEntity) Proxy.newProxyInstance(LivingEntity.class.getClassLoader(),
+            new Class<?>[] {LivingEntity.class}, (proxy, method, args) -> switch (method.getName()) {
+                case "getWorld" -> world;
+                case "isDead" -> false;
+                case "getHealth" -> values[0];
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                default -> throw new AssertionError(method.getName());
+            });
     }
 
     @Test

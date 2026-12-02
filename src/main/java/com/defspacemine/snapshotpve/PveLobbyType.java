@@ -1098,6 +1098,8 @@ public class PveLobbyType extends LobbyType {
             // Cutscene lines must not talk over the checkpoint dialogue
             PveDialogue.cancelPrologueDialogue(getTeamPlayers());
             PveDialogue.cancelPrologueDialogue(List.of(deadPlayer));
+            SnapshotPvePlugin.getInstance().getPveBossBars()
+                .stopCommandBars(this::managesWorld);
             deadPlayer.setGameMode(GameMode.SPECTATOR);
             // Items come back from the checkpoint snapshot, so don't litter or duplicate them
             event.getDrops().clear();
