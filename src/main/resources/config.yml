@@ -1,36 +1,30 @@
 # PVE Plugin Configuration
 
-# Configuration for the mounted Keyholder boss in Level 1 Phase 3
+# Configuration for the mounted Keyholder boss in Level 1
 keyholder-mounted:
   # Dash velocity multiplier (higher = faster movement)
-  dash_speed: 1.8
+  dash_speed: 0.3
 
   # Cooldown between attacks in ticks (20 ticks = 1 second)
   attack_cooldown_ticks: 200  # 10 seconds
 
-  # Duration of the stun effect after collision in ticks
-  stun_duration_ticks: 70  # 3.5 seconds (Slowness 10 + Glowing)
+  # Duration of the charging phase in ticks (player can see the END_ROD line)
+  telegraph_duration_ticks: 60  # 3 seconds
 
-  # Radius around the horse where players take damage during dash
+  # Duration of the stunned effect after missing in ticks
+  stun_duration_ticks: 160  # 8 seconds (Slowness II + Glowing)
+
+  # Radius around the horse where players take damage during trample
   attack_radius: 1.0  # blocks
 
-  # Percentage of horse's max health dealt as self-damage on collision
-  self_damage_percentage: 15.0
-
-  # Duration of the telegraph phase (particle line + frozen movement) in ticks
-  telegraph_duration_ticks: 30  # 1.5 seconds
-
-  # Knockback strength multiplier applied perpendicular to dash direction
-  knockback_strength: 0.5
-
-  # Maximum distance the horse can dash before stopping
+  # Maximum distance the horse can travel during trample before stopping
   max_dash_distance: 25.0  # blocks
 
-  # Damage dealt to players caught in the attack radius
-  dash_damage: 8.0  # half-hearts
+  # Sound played when the horse successfully hits a player
+  hit_sound: "ENTITY_MACE_SMASH"
 
-  # Duration of Slowness II effect applied to hit players in ticks
-  slowness_duration_ticks: 40  # 2 seconds
+  # Number of block particles to spawn on hit
+  hit_particle_count: 20
 
   # Boss bar configuration
   bossbar:
@@ -48,18 +42,27 @@ keyholder-mounted:
 
     # Phase text configurations
     phases:
-      telegraph:
-        # Text shown during telegraph phase
-        text: "§c 👁 WATCHING 👁"
+      charging:
+        # Text shown during charging phase (aiming, showing END_ROD line)
+        text: "§c 👁 AIMING 👁"
+        # Sound played when entering charging phase
+        sound: "BLOCK_BELL_RESONATE"
 
-      dash:
-        # Text shown during dash phase
+      trample:
+        # Text shown during trample phase (charging forward)
         text: "§4⚔ CHARGING ⚔"
+        # Sound played when entering trample phase
+        sound: "ENTITY_ZOMBIE_HORSE_ANGRY"
 
-      stun:
-        # Text shown during stun phase
+      stunned:
+        # Text shown during stunned phase (hit wall, now stunned)
         text: "§7𐂃 STUNNED 𐂃"
+        # Sound played when entering stunned phase
+        sound: "ITEM_MACE_SMASH_GROUND"
 
-      cooldown:
-        # Text shown during cooldown
-        text: "§6❤ RECOVERING  ❤"
+      recovering:
+        # Text shown during recovering/cooldown phase
+        text: "§6❤ RECOVERING ❤"
+        # Sound played when entering recovering phase
+        sound: "BLOCK_BEACON_POWER_SELECT"
+

@@ -169,6 +169,10 @@ public class SnapshotPvePlugin extends JavaPlugin {
             "pveboss command is missing from the plugin descriptor"
         ).setExecutor(new PveBoss(this));
         Objects.requireNonNull(
+            getCommand("pvebossmannequin"),
+            "pvebossmannequin command is missing from the plugin descriptor"
+        ).setExecutor(new PveBossmannequin(this));
+        Objects.requireNonNull(
             getCommand("pveread"),
             "pveread command is missing from the plugin descriptor"
         ).setExecutor(new PveRead(this));

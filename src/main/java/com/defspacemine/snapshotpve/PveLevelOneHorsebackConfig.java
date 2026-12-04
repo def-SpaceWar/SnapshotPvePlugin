@@ -37,12 +37,22 @@ public class PveLevelOneHorsebackConfig {
     }
 
     /**
-     * Duration of stun effect in ticks. Default: 70 (3.5 seconds)
+     * Duration of charging phase in ticks. Default: 30 (1.5 seconds)
+     */
+    public int getTelegraphDurationTicks() {
+        return plugin.getConfig().getInt(
+            "keyholder-mounted.telegraph_duration_ticks",
+            30
+        );
+    }
+
+    /**
+     * Duration of stunned phase in ticks. Default: 160 (8 seconds)
      */
     public int getStunDurationTicks() {
         return plugin.getConfig().getInt(
             "keyholder-mounted.stun_duration_ticks",
-            70
+            160
         );
     }
 
@@ -57,37 +67,7 @@ public class PveLevelOneHorsebackConfig {
     }
 
     /**
-     * Self-damage percentage of horse's max HP on collision. Default: 15.0
-     */
-    public double getSelfDamagePercentage() {
-        return plugin.getConfig().getDouble(
-            "keyholder-mounted.self_damage_percentage",
-            15.0
-        );
-    }
-
-    /**
-     * Duration of telegraph phase in ticks. Default: 30 (1.5 seconds)
-     */
-    public int getTelegraphDurationTicks() {
-        return plugin.getConfig().getInt(
-            "keyholder-mounted.telegraph_duration_ticks",
-            30
-        );
-    }
-
-    /**
-     * Knockback strength multiplier. Default: 0.5
-     */
-    public double getKnockbackStrength() {
-        return plugin.getConfig().getDouble(
-            "keyholder-mounted.knockback_strength",
-            0.5
-        );
-    }
-
-    /**
-     * Maximum dash distance in blocks. Default: 25.0
+     * Maximum trample distance in blocks. Default: 25.0
      */
     public double getMaxDashDistance() {
         return plugin.getConfig().getDouble(
@@ -97,22 +77,22 @@ public class PveLevelOneHorsebackConfig {
     }
 
     /**
-     * Damage dealt to players in dash radius. Default: 8.0 (4 hearts)
+     * Sound played when the horse successfully hits a player. Default: ENTITY_MACE_SMASH
      */
-    public double getDashDamage() {
-        return plugin.getConfig().getDouble(
-            "keyholder-mounted.dash_damage",
-            8.0
+    public String getHitSound() {
+        return plugin.getConfig().getString(
+            "keyholder-mounted.hit_sound",
+            "ENTITY_MACE_SMASH"
         );
     }
 
     /**
-     * Duration of Slowness II effect on hit players in ticks. Default: 40 (2 seconds)
+     * Number of block particles to spawn on hit. Default: 20
      */
-    public int getSlownessDurationTicks() {
+    public int getHitParticleCount() {
         return plugin.getConfig().getInt(
-            "keyholder-mounted.slowness_duration_ticks",
-            40
+            "keyholder-mounted.hit_particle_count",
+            20
         );
     }
 
@@ -172,38 +152,56 @@ public class PveLevelOneHorsebackConfig {
      * Get the boss bar text for a specific phase.
      */
     public String getBossBarPhaseText(String phase) {
-        // Reload config to ensure fresh values
-        plugin.reloadConfig();
-        
         // Build config path with phase name
         String configPath = "keyholder-mounted.bossbar.phases." + phase + ".text";
         String text = plugin.getConfig().getString(configPath);
         
-        // Return text or generic default if not found
+        // Return text if found, otherwise use fallback
         if (text != null && !text.isEmpty()) {
             return text;
         }
         
         // Fallback defaults for each phase
         switch (phase) {
-            case "dash":
+            case "charging":
+                return "§c 👁 AIMING 👁";
+            case "trample":
                 return "§4⚔ CHARGING ⚔";
-            case "stun":
+            case "stunned":
                 return "§7𐂃 STUNNED 𐂃";
+            case "recovering":
             case "cooldown":
                 return "§6❤ RECOVERING ❤";
             default:
-                return "§c⚡ PHASE ⚡";
+                return "§6❤ RECOVERING ❤";
         }
     }
 
     /**
-     * Get the boss bar progress for a specific phase.
+     * Get the sound for a specific phase.
      */
-    public double getBossBarPhaseProgress(String phase) {
-        return plugin.getConfig().getDouble(
-            "keyholder-mounted.bossbar.phases." + phase + ".progress",
-            0.33
-        );
+    public String getPhaseSound(String phase) {
+        String configPath = "keyholder-mounted.bossbar.phases." + phase + ".sound";
+        String sound = plugin.getConfig().getString(configPath);
+        
+        // Return sound if found, otherwise use fallback
+        if (sound != null && !sound.isEmpty()) {
+            return sound;
+        }
+        
+        // Fallback defaults for each phase
+        switch (phase) {
+            case "charging":
+                return "ENTITY_EVOKER_PREPARE_SUMMON";
+            case "trample":
+                return "ENTITY_WARDEN_STEP";
+            case "stunned":
+                return "BLOCK_ANVIL_LAND";
+            case "recovering":
+            case "cooldown":
+                return "BLOCK_BEACON_POWER_SELECT";
+            default:
+                return null;
+        }
     }
 }

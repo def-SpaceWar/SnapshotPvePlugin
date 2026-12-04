@@ -6,8 +6,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
@@ -41,6 +45,7 @@ public class PveLevelOneHorseback implements Listener {
     private final SnapshotPvePlugin plugin;
     private final Map<UUID, BossState> activeBosses = new HashMap<>();
     private final PveLevelOneHorsebackConfig config;
+    private boolean ignoreNextDismountEvent = false;
 
     public PveLevelOneHorseback(SnapshotPvePlugin plugin) {
         this.plugin = plugin;
@@ -56,18 +61,19 @@ public class PveLevelOneHorseback implements Listener {
         LivingEntity boss;
         ZombieHorse horse;
         long lastAttackTime;
-        int telegraphStartTick = -1;
         UUID lastTargetPlayerUUID;
-        Vector telegraphVector;
-        Vector dashStartPos;
-        int dashTicksElapsed;
-        boolean isDashing;
-        boolean collidedWithWall = false;
-        String currentPhase = "cooldown";
-        long stunEndTime = 0; // Track when stun phase ends
+        Vector chargingDirection; // Direction to shoot during trample
+        Vector trampleStartPos; // Position when trample starts
+        Vector lastTramplePos; // Last position during trample (for detecting if moved)
+        String currentPhase = "cooldown"; // charging, trample, stunned, recovering, cooldown
+        String lastBossBarPhase = null; // Track which phase the bossbar is for
+        long phaseStartTime;
+        boolean hitPlayerThisTrample = false; // Did trample hit a player?
+        Set<UUID> playersHitThisTrample = new HashSet<>(); // Track players already damaged this trample
+        int ticksWithoutMovement = 0; // Count ticks where horse hasn't moved far
+        boolean chargingBellPlayed = false; // Track if charging bell sound was played
         BukkitTask mainTask;
         BossBar bossBar;
-        long phaseStartTime; // Track when phase started for timer
 
         BossState(UUID bossUUID, UUID horseUUID, LivingEntity boss, ZombieHorse horse) {
             this.bossUUID = bossUUID;
@@ -76,6 +82,7 @@ public class PveLevelOneHorseback implements Listener {
             this.horse = horse;
             this.lastAttackTime = System.currentTimeMillis();
             this.phaseStartTime = System.currentTimeMillis();
+            this.chargingDirection = new Vector(1, 0, 0);
         }
 
         boolean isValid() {
@@ -85,7 +92,9 @@ public class PveLevelOneHorseback implements Listener {
 
     /**
      * Check if an entity is a valid mounted Keyholder boss on spawn.
+     * DISABLED: Use onEntityMount instead to avoid duplicate detection.
      */
+    /*
     @EventHandler
     public void onEntitySpawn(org.bukkit.event.entity.CreatureSpawnEvent event) {
         if (!(event.getEntity() instanceof ZombieHorse horse)) {
@@ -95,6 +104,7 @@ public class PveLevelOneHorseback implements Listener {
         // Check if horse has a passenger that is the Keyholder
         checkAndActivateBossIfMounted(horse);
     }
+    */
 
     /**
      * Check when entity mounts (for summoned entities that bypass CreatureSpawnEvent).
@@ -105,22 +115,33 @@ public class PveLevelOneHorseback implements Listener {
             return;
         }
 
-        // Check immediately
-        checkAndActivateBossIfMounted(horse);
+        // Check if horse already has an active boss
+        if (activeBosses.values().stream().anyMatch(state -> state.horseUUID.equals(horse.getUniqueId()))) {
+            return;
+        }
 
-        // Also check on next tick in case passenger list hasn't updated yet
-        Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, () -> {
-            checkAndActivateBossIfMounted(horse);
-        }, 1L);
+        // Check immediately
+        boolean found = checkAndActivateBossIfMounted(horse);
+        
+        // If not found immediately, try again on next tick (passenger list might not be updated yet)
+        if (!found) {
+            Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, () -> {
+                if (!activeBosses.values().stream().anyMatch(state -> state.horseUUID.equals(horse.getUniqueId()))) {
+                    checkAndActivateBossIfMounted(horse);
+                }
+            }, 1L);
+        }
     }
 
     /**
      * Check if a horse has a valid mounted Keyholder and activate the phase.
      */
-    private void checkAndActivateBossIfMounted(ZombieHorse horse) {
+    private boolean checkAndActivateBossIfMounted(ZombieHorse horse) {
         // Check if horse already has an active boss state
-        if (activeBosses.values().stream().anyMatch(state -> state.horseUUID.equals(horse.getUniqueId()))) {
-            return;
+        UUID horseUUID = horse.getUniqueId();
+        if (activeBosses.values().stream().anyMatch(state -> state.horseUUID.equals(horseUUID))) {
+            plugin.getLogger().info("DEBUG: Horse already has active boss, skipping");
+            return true;
         }
 
         // Check if horse has a passenger that is the Keyholder
@@ -135,11 +156,22 @@ public class PveLevelOneHorseback implements Listener {
             }
 
             // Found a valid mounted Keyholder boss
-            BossState state = new BossState(boss.getUniqueId(), horse.getUniqueId(), boss, horse);
-            activeBosses.put(boss.getUniqueId(), state);
+            UUID bossUUID = boss.getUniqueId();
+            
+            // Double-check we haven't already activated this exact boss
+            if (activeBosses.containsKey(bossUUID)) {
+                plugin.getLogger().info("DEBUG: This boss UUID already registered, skipping");
+                return true;
+            }
+            
+            BossState state = new BossState(bossUUID, horseUUID, boss, horse);
+            activeBosses.put(bossUUID, state);
             startMainTask(state);
-            break;
+            plugin.getLogger().info("BOSS ACTIVATED: Keyholder detected on horse. Total active bosses: " + activeBosses.size());
+            return true;
         }
+        
+        return false;
     }
 
     /**
@@ -147,7 +179,10 @@ public class PveLevelOneHorseback implements Listener {
      */
     @EventHandler
     public void onEntityDeath(EntityDeathEvent event) {
-        BossState state = activeBosses.remove(event.getEntity().getUniqueId());
+        Entity entity = event.getEntity();
+        
+        // Check if a boss entity died
+        BossState state = activeBosses.remove(entity.getUniqueId());
         if (state != null) {
             if (state.mainTask != null) {
                 state.mainTask.cancel();
@@ -155,6 +190,24 @@ public class PveLevelOneHorseback implements Listener {
             if (state.bossBar != null) {
                 state.bossBar.removeAll();
             }
+            return;
+        }
+        
+        // Check if a horse died - clean up the boss that was riding it
+        if (entity instanceof ZombieHorse) {
+            activeBosses.entrySet().removeIf(entry -> {
+                BossState s = entry.getValue();
+                if (s.horse.getUniqueId().equals(entity.getUniqueId())) {
+                    if (s.mainTask != null) {
+                        s.mainTask.cancel();
+                    }
+                    if (s.bossBar != null) {
+                        s.bossBar.removeAll();
+                    }
+                    return true;
+                }
+                return false;
+            });
         }
     }
 
@@ -163,6 +216,12 @@ public class PveLevelOneHorseback implements Listener {
      */
     @EventHandler
     public void onEntityDismount(EntityDismountEvent event) {
+        // Ignore temporary dismounts during trample velocity application
+        if (ignoreNextDismountEvent) {
+            ignoreNextDismountEvent = false;
+            return;
+        }
+        
         BossState state = activeBosses.get(event.getEntity().getUniqueId());
         if (state != null) {
             if (state.mainTask != null) {
@@ -194,9 +253,12 @@ public class PveLevelOneHorseback implements Listener {
      */
     @EventHandler
     public void onPlayerDeath(PlayerDeathEvent event) {
+        Player deadPlayer = event.getEntity();
+        
+        // Remove only the dead player from all bossbars
         for (BossState state : activeBosses.values()) {
-            if (state.bossBar != null) {
-                state.bossBar.removeAll();
+            if (state.bossBar != null && state.bossBar.getPlayers().contains(deadPlayer)) {
+                state.bossBar.removePlayer(deadPlayer);
             }
         }
     }
@@ -225,331 +287,311 @@ public class PveLevelOneHorseback implements Listener {
     private void tickBoss(BossState state) {
         long currentTime = System.currentTimeMillis();
         long timeSinceLastAttack = currentTime - state.lastAttackTime;
-        int configCooldown = config.getAttackCooldownTicks() * 50; // Convert ticks to ms (1 tick = 50ms)
+        int configCooldown = config.getAttackCooldownTicks() * 50; // Convert ticks to ms
 
-        // Check if stun phase is active
-        if (state.stunEndTime > 0 && currentTime < state.stunEndTime) {
-            state.currentPhase = "stun";
-        } else if (state.stunEndTime > 0 && currentTime >= state.stunEndTime) {
-            // Stun phase just ended
-            state.stunEndTime = 0;
-            state.currentPhase = "cooldown";
-            state.phaseStartTime = currentTime;
+        switch (state.currentPhase) {
+            case "cooldown":
+                // Check if cooldown is over, start charging
+                if (timeSinceLastAttack >= configCooldown) {
+                    startCharging(state);
+                } else if (timeSinceLastAttack >= configCooldown - 500) { // 10 ticks = 500ms before charge
+                    // Play bell sound about 10 ticks before charging starts
+                    if (!state.chargingBellPlayed) {
+                        playChargingBellSound(state);
+                        state.chargingBellPlayed = true;
+                    }
+                }
+                break;
+
+            case "charging":
+                // Show particle line and wait for charge time
+                tickCharging(state);
+                break;
+
+            case "trample":
+                // Horse is shooting forward
+                tickTramp(state);
+                break;
+
+            case "stunned":
+                // Horse is stunned after missing
+                tickStunned(state);
+                break;
+
+            case "recovering":
+                // After attack, transition back to cooldown
+                state.currentPhase = "cooldown";
+                state.lastAttackTime = System.currentTimeMillis();
+                break;
         }
 
-        // Check if we should start a dash (no telegraph phase, only if not in stun)
-        if (!state.isDashing && state.stunEndTime == 0 && timeSinceLastAttack >= configCooldown) {
-            startDash(state);
-        }
-
-        // Handle dash phase
-        if (state.isDashing) {
-            tickDash(state);
-            state.currentPhase = "dash";
-        } else if (state.stunEndTime == 0) {
-            state.currentPhase = "cooldown";
-        }
-
-        // Update bossbar every tick to show timer progress
+        // Update bossbar every tick
         updateBossBar(state, state.currentPhase);
     }
 
     /**
      * Start the dash phase directly (no telegraph).
      */
-    private void startDash(BossState state) {
-        state.isDashing = true;
-        state.dashTicksElapsed = 0;
-        state.collidedWithWall = false;
-        state.currentPhase = "dash";
+    /**
+     * Start charging phase - display particle line to target.
+     */
+    private void startCharging(BossState state) {
+        state.currentPhase = "charging";
         state.phaseStartTime = System.currentTimeMillis();
-        state.dashStartPos = state.horse.getLocation().toVector();
-
-        // Find target player: nearest playingPVE player
+        state.chargingBellPlayed = false; // Reset for next cooldown cycle
+        
+        // Find nearest playingPVE player
         Player targetPlayer = findNearestPlayingPVEPlayer(state.horse);
         if (targetPlayer != null) {
             state.lastTargetPlayerUUID = targetPlayer.getUniqueId();
-        }
-
-        // Find dash direction via raycast from horse through target player
-        Vector horsePos = state.horse.getLocation().toVector().add(new Vector(0, 1, 0));
-        Vector direction;
-        
-        if (targetPlayer != null) {
-            Vector targetPos = targetPlayer.getLocation().toVector().add(new Vector(0, 0.5, 0));
-            direction = targetPos.subtract(horsePos).normalize();
+            Vector horseEye = state.horse.getLocation().toVector().add(new Vector(0, 1, 0));
+            Vector playerEye = targetPlayer.getLocation().toVector().add(new Vector(0, 1.6, 0));
+            state.chargingDirection = playerEye.subtract(horseEye).normalize();
+            plugin.getLogger().info("CHARGING START: Target player found, direction = " + state.chargingDirection);
         } else {
-            direction = new Vector(1, 0, 0);
+            // No player found, default direction
+            state.chargingDirection = new Vector(1, 0, 0);
+            plugin.getLogger().info("CHARGING START: No player found, using default direction");
         }
-
-        // Store the direction for the dash (keep only XZ, ignore Y)
-        state.telegraphVector = new Vector(direction.getX(), 0, direction.getZ()).normalize();
-
-        // Disable AI and apply dash velocity
-        state.horse.setAI(false);
-        state.boss.setAI(false);
         
-        // Apply dash velocity with significant upward trajectory to get over obstacles
-        Vector dashVel = state.telegraphVector.multiply(config.getDashSpeed()).add(new Vector(0, 1.0, 0));
-        state.horse.setVelocity(dashVel);
-        state.boss.setVelocity(new Vector(0, 0.5, 0));
-
-        // Update bossbar for dash phase
-        updateBossBar(state, "dash");
+        // Play charging phase sound
+        playPhaseSound(state, "charging");
     }
 
     /**
-     * Handle dash phase ticking.
+     * Handle charging phase - display particle line.
      */
-    private void tickDash(BossState state) {
-        state.dashTicksElapsed++;
+    private void tickCharging(BossState state) {
+        int chargingDurationTicks = config.getTelegraphDurationTicks();
+        long elapsedMs = System.currentTimeMillis() - state.phaseStartTime;
+        long chargingMs = chargingDurationTicks * 50L;
 
-        // Keep velocity going in dash direction with upward trajectory
-        Vector dashVel = state.telegraphVector.multiply(config.getDashSpeed()).add(new Vector(0, 1.0, 0));
-        state.horse.setVelocity(dashVel);
-        state.boss.setVelocity(new Vector(0, 0.5, 0));
-
-        // Check collision (skip first 5 ticks to avoid false positives from starting position)
-        if (state.dashTicksElapsed > 5) {
-            if (hasCollisionAhead(state.horse)) {
-                state.collidedWithWall = true;
-                endDashApplyStun(state);
-                return;
-            }
-        }
-
-        // Check if max distance reached (based on actual position change)
-        if (state.dashStartPos != null) {
-            Vector delta = state.horse.getLocation().toVector().subtract(state.dashStartPos);
-            // Only XZ distance (ignore Y)
-            double distanceTraveled = Math.sqrt(delta.getX() * delta.getX() + delta.getZ() * delta.getZ());
-            
-            if (distanceTraveled >= config.getMaxDashDistance()) {
-                endDashApplyStun(state);
-                return;
-            }
-        }
-
-        // Apply damage and effects to nearby players
-        applyDashDamage(state);
-
-        // Spawn particles around horse
-        spawnDashParticles(state.horse);
-    }
-
-    /**
-     * Check if horse will collide with solid blocks ahead.
-     */
-    private boolean hasCollisionAhead(ZombieHorse horse) {
-        Vector vel = horse.getVelocity();
-        double velocityMagnitude = vel.length();
-        
-        // Only check if horse is actually moving
-        if (velocityMagnitude < 0.1) {
-            return false;
-        }
-
-        Vector direction = vel.normalize();
-        Vector checkPos = horse.getLocation().toVector().add(direction.multiply(0.5));
-
-        try {
-            // Check blocks ahead with increased distance
-            RayTraceResult result = horse.getWorld().rayTraceBlocks(
-                checkPos.toLocation(horse.getWorld()),
-                direction,
-                2.5  // Increased from 1.0 to detect collision sooner
+        // Spawn particle line from horse to distant point
+        Vector lineStart = state.horse.getLocation().toVector().add(new Vector(0, 1, 0));
+        for (double dist = 0.5; dist <= 15.0; dist += 0.5) {
+            Vector particlePos = lineStart.clone().add(state.chargingDirection.clone().multiply(dist));
+            state.horse.getWorld().spawnParticle(
+                org.bukkit.Particle.END_ROD,
+                particlePos.getX(),
+                particlePos.getY(),
+                particlePos.getZ(),
+                0,
+                0, 0, 0
             );
+        }
 
-            return result != null && result.getHitBlock() != null;
-        } catch (IllegalArgumentException e) {
-            // Direction is invalid (magnitude 0), skip collision check
-            return false;
+        // Check if charging phase is done
+        if (elapsedMs >= chargingMs) {
+            startTrample(state);
         }
     }
 
     /**
-     * End dash and apply stun if collided with wall.
+     * Start trample phase - shoot forward.
      */
-    private void endDashApplyStun(BossState state) {
-        state.isDashing = false;
-        state.lastAttackTime = System.currentTimeMillis();
+    private void startTrample(BossState state) {
+        state.currentPhase = "trample";
         state.phaseStartTime = System.currentTimeMillis();
+        state.trampleStartPos = state.horse.getLocation().toVector();
+        state.lastTramplePos = null;
+        state.ticksWithoutMovement = 0;
+        state.hitPlayerThisTrample = false;
+        state.playersHitThisTrample.clear();
 
-        // Stop movement and re-enable AI
+        plugin.getLogger().info("TRAMPLE START: Charging direction = " + state.chargingDirection);
+
+        // Temporarily remove the boss so velocity applies properly
+        ignoreNextDismountEvent = true;
+        state.horse.removePassenger(state.boss);
+        
+        // Apply horizontal velocity in charging direction with minimal upward motion
+        Vector direction = state.chargingDirection.clone().normalize();
+        double speed = config.getDashSpeed();
+        Vector velocity = new Vector(
+            direction.getX() * speed,
+            -0.2,
+            direction.getZ() * speed
+        );
+        state.horse.setVelocity(velocity);
+        
+        plugin.getLogger().info("TRAMPLE VELOCITY SET: " + velocity);
+        
+        // Remount the boss
+        state.horse.addPassenger(state.boss);
+        
+        // Play trample phase sound
+        playPhaseSound(state, "trample");
+    }
+
+    /**
+     * Handle trample phase - check for player hits and velocity drops (wall hits).
+     */
+    private void tickTramp(BossState state) {
+        // Keep applying velocity to maintain forward momentum
+        Vector direction = state.chargingDirection.clone().normalize();
+        double speed = config.getDashSpeed();
+        Vector velocity = new Vector(
+            direction.getX() * speed,
+            -0.2,
+            direction.getZ() * speed
+        );
+        
+        state.horse.setVelocity(velocity);
+
+        // Check for player hits
+        double hitRadius = config.getAttackRadius();
+        for (Player player : state.horse.getWorld().getPlayers()) {
+            if (!player.getScoreboardTags().contains("playingPVE")) {
+                continue;
+            }
+            double distance = player.getLocation().distance(state.horse.getLocation());
+            if (distance < hitRadius) {
+                // Only damage each player once per trample
+                if (!state.playersHitThisTrample.contains(player.getUniqueId())) {
+                    state.playersHitThisTrample.add(player.getUniqueId());
+                    state.hitPlayerThisTrample = true;
+                    applyTrampleDamageToPlayer(player, state);
+                }
+            }
+        }
+
+        // Check if horse has moved this tick
+        Vector currentPos = state.horse.getLocation().toVector();
+        if (state.lastTramplePos == null) {
+            state.lastTramplePos = currentPos.clone();
+            state.ticksWithoutMovement = 0;
+        } else {
+            double distMoved = currentPos.distance(state.lastTramplePos);
+            if (distMoved < 0.05) {
+                // Horse barely moved this tick, increment counter
+                state.ticksWithoutMovement++;
+            } else {
+                // Horse moved, reset counter
+                state.ticksWithoutMovement = 0;
+            }
+            state.lastTramplePos = currentPos.clone();
+        }
+        
+        long elapsedMs = System.currentTimeMillis() - state.phaseStartTime;
+        
+        // Log every 5 ticks for debugging
+        if (elapsedMs % 250 < 50) {
+            plugin.getLogger().info("TRAMPLE: ticksWithoutMovement=" + state.ticksWithoutMovement + ", hitPlayer=" + state.hitPlayerThisTrample + ", elapsed=" + elapsedMs + "ms");
+        }
+        
+        // If horse hasn't moved for 3+ ticks, it hit a wall
+        if (state.ticksWithoutMovement >= 3 && elapsedMs > 100) {
+            plugin.getLogger().info("TRAMPLE END: No movement for " + state.ticksWithoutMovement + " ticks, hitPlayer=" + state.hitPlayerThisTrample);
+            endTrample(state);
+        }
+    }
+
+    /**
+     * End trample and transition to next phase.
+     */
+    private void endTrample(BossState state) {
         state.horse.setVelocity(new Vector(0, 0, 0));
         state.boss.setVelocity(new Vector(0, 0, 0));
         state.horse.setAI(true);
         state.boss.setAI(true);
 
-        // Only apply effects if collision occurred
-        if (state.collidedWithWall) {
-            state.currentPhase = "stun";
-            int stunDurationTicks = config.getStunDurationTicks();
-            int stunDurationMs = stunDurationTicks * 50; // Convert ticks to ms (1 tick = 50ms)
-            state.stunEndTime = System.currentTimeMillis() + stunDurationMs;
-
-            // Play collision sounds
-            state.horse.getWorld().playSound(
-                state.horse.getLocation(),
-                Sound.ENTITY_IRON_GOLEM_HURT,
-                1.0f,
-                1.0f
-            );
-            state.horse.getWorld().playSound(
-                state.horse.getLocation(),
-                Sound.BLOCK_ANVIL_LAND,
-                1.0f,
-                1.0f
-            );
-
-            // Spawn flashy collision particles
-            spawnCollisionParticles(state.horse);
-
-            // Apply self-damage to horse
-            double selfDamage = state.horse.getMaxHealth() * (config.getSelfDamagePercentage() / 100.0);
-            state.horse.damage(selfDamage);
-
-            // Apply stun (Slowness 10)
-            state.horse.addPotionEffect(
-                new PotionEffect(PotionEffectType.SLOWNESS, stunDurationTicks, 9, false, false)
-            );
-            state.horse.setGlowing(true);
-            state.boss.addPotionEffect(
-                new PotionEffect(PotionEffectType.SLOWNESS, stunDurationTicks, 9, false, false)
-            );
-            state.boss.setGlowing(true);
-
-            // Update bossbar for stun phase
-            updateBossBar(state, "stun");
-
-            // Schedule end of stun to remove visual effects and clear potion effects
-            Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, () -> {
-                if (state.isValid()) {
-                    state.horse.setGlowing(false);
-                    state.boss.setGlowing(false);
-                    state.horse.removePotionEffect(PotionEffectType.SLOWNESS);
-                    state.boss.removePotionEffect(PotionEffectType.SLOWNESS);
-                }
-            }, stunDurationTicks);
+        if (state.hitPlayerThisTrample) {
+            // Hit a player - go straight to recovering
+            state.currentPhase = "recovering";
+            state.lastAttackTime = System.currentTimeMillis();
+            state.phaseStartTime = System.currentTimeMillis();
+            playPhaseSound(state, "recovering");
         } else {
-            // No collision - just go to cooldown
-            state.currentPhase = "cooldown";
-            state.stunEndTime = 0;
-            updateBossBar(state, "cooldown");
+            // Missed - go to stunned first
+            startStunned(state);
         }
     }
 
     /**
-     * Apply damage and effects to players in dash radius.
+     * Apply damage and slowness to player hit by trample.
+     * Damage scales with difficulty tags (difficulty0-4).
      */
-    private void applyDashDamage(BossState state) {
-        double radius = config.getAttackRadius();
-        double damage = config.getDashDamage();
-        int slownessDurationTicks = config.getSlownessDurationTicks();
-        double knockbackStrength = config.getKnockbackStrength();
-
-        for (Player player : state.horse.getWorld().getPlayers()) {
-            if (!player.getScoreboardTags().contains("playingPVE")) {
-                continue;
+    private void applyTrampleDamageToPlayer(Player player, BossState state) {
+        // Base damage: 2, scales to 8 at difficulty4
+        double baseDamage = 2.0;
+        
+        // Scale damage based on difficulty tag
+        double damageMultiplier = 1.0;
+        for (int i = 0; i <= 4; i++) {
+            if (player.getScoreboardTags().contains("difficulty" + i)) {
+                damageMultiplier = 1.0 + (i * 0.75); // difficulty0 = 2.0, difficulty4 = 8.0
+                break;
             }
-
-            double distance = player.getLocation().distance(state.horse.getLocation());
-            if (distance > radius) {
-                continue;
-            }
-
-            // Apply damage
-            player.damage(damage);
-
-            // Apply knockback perpendicular to dash direction
-            Vector dashDir = state.telegraphVector.normalize();
-            Vector perpendicular = new Vector(-dashDir.getZ(), 0, dashDir.getX()).normalize();
-            Vector knockback = perpendicular.multiply(knockbackStrength).add(new Vector(0, 0.3, 0));
-            player.setVelocity(player.getVelocity().add(knockback));
-
-            // Apply Slowness II
-            player.addPotionEffect(
-                new PotionEffect(PotionEffectType.SLOWNESS, slownessDurationTicks, 1, false, false)
-            );
         }
+        
+        double damage = baseDamage * damageMultiplier;
+        
+        // Cap damage at half of player's max health to prevent one-shot
+        double maxHealth = player.getMaxHealth();
+        double cappedDamage = Math.min(damage, maxHealth * 0.5);
+        
+        player.damage(cappedDamage, state.horse);
+        
+        int slownessDurationTicks = 160; // 8 seconds
+        player.addPotionEffect(
+            new PotionEffect(PotionEffectType.SLOWNESS, slownessDurationTicks, 1, false, false)
+        );
+        
+        // Play hit sound at horse location so it's audible to all nearby players
+        playHitSound(state.horse.getLocation());
+        
+        // Spawn block particles around player
+        spawnHitParticles(player.getLocation());
     }
 
     /**
-     * Spawn particles around horse during dash.
+     * Start stunned phase after missing.
      */
-    private void spawnDashParticles(ZombieHorse horse) {
-        double radius = config.getAttackRadius();
-        org.bukkit.Location loc = horse.getLocation();
-        Vector vel = horse.getVelocity();
+    private void startStunned(BossState state) {
+        state.currentPhase = "stunned";
+        state.phaseStartTime = System.currentTimeMillis();
 
-        // Circular particle burst
-        for (int i = 0; i < 12; i++) {
-            double angle = (Math.PI * 2 * i) / 12;
-            double x = loc.getX() + Math.cos(angle) * radius;
-            double z = loc.getZ() + Math.sin(angle) * radius;
+        // Apply self-damage to horse (10% max HP)
+        double selfDamage = state.horse.getMaxHealth() * 0.1;
+        state.horse.damage(selfDamage);
 
-            horse.getWorld().spawnParticle(
-                org.bukkit.Particle.CRIT,
-                x,
-                loc.getY() + 0.5,
-                z,
-                3,
-                0.2,
-                0.2,
-                0.2
-            );
-        }
+        // Apply slowness to horse and boss
+        int slownessDurationTicks = 160; // 8 seconds
+        state.horse.addPotionEffect(
+            new PotionEffect(PotionEffectType.SLOWNESS, slownessDurationTicks, 1, false, false)
+        );
+        state.horse.setGlowing(true);
+        state.boss.addPotionEffect(
+            new PotionEffect(PotionEffectType.SLOWNESS, slownessDurationTicks, 1, false, false)
+        );
+        state.boss.setGlowing(true);
 
-        // Trailing particles behind the horse
-        if (vel.length() > 0.1) {
-            Vector trailDir = vel.normalize().multiply(-0.5);
-            Vector trailPos = loc.clone().add(trailDir).toVector();
-
-            for (int i = 0; i < 6; i++) {
-                double offsetAngle = Math.random() * Math.PI * 2;
-                double offsetDist = Math.random() * 0.3;
-                double x = trailPos.getX() + Math.cos(offsetAngle) * offsetDist;
-                double z = trailPos.getZ() + Math.sin(offsetAngle) * offsetDist;
-
-                horse.getWorld().spawnParticle(
-                    org.bukkit.Particle.CRIT,
-                    x,
-                    trailPos.getY() + 0.5,
-                    z,
-                    2,
-                    0.1,
-                    0.1,
-                    0.1
-                );
+        // Schedule removal of visual effects
+        Bukkit.getScheduler().scheduleSyncDelayedTask(plugin, () -> {
+            if (state.isValid()) {
+                state.horse.setGlowing(false);
+                state.boss.setGlowing(false);
             }
-        }
+        }, slownessDurationTicks);
+        
+        // Play stunned phase sound
+        playPhaseSound(state, "stunned");
     }
 
     /**
-     * Spawn flashy collision particles.
+     * Handle stunned phase - wait for duration then go to recovering.
      */
-    private void spawnCollisionParticles(ZombieHorse horse) {
-        org.bukkit.Location loc = horse.getLocation();
-        org.bukkit.World world = horse.getWorld();
+    private void tickStunned(BossState state) {
+        int stunDurationTicks = 160; // 8 seconds
+        long elapsedMs = System.currentTimeMillis() - state.phaseStartTime;
+        long stunMs = stunDurationTicks * 50L;
 
-        // Large explosion burst with CRIT
-        for (int i = 0; i < 40; i++) {
-            double angle = Math.random() * Math.PI * 2;
-            double distance = Math.random() * 2.5;
-            double x = loc.getX() + Math.cos(angle) * distance;
-            double z = loc.getZ() + Math.sin(angle) * distance;
-            double y = loc.getY() + (Math.random() * 2.0);
-
-            world.spawnParticle(
-                org.bukkit.Particle.CRIT,
-                x,
-                y,
-                z,
-                2,
-                Math.random() * 0.3,
-                Math.random() * 0.3,
-                Math.random() * 0.3
-            );
+        if (elapsedMs >= stunMs) {
+            // Stun is over, go to recovering
+            state.currentPhase = "recovering";
+            state.lastAttackTime = System.currentTimeMillis();
+            state.phaseStartTime = System.currentTimeMillis();
+            playPhaseSound(state, "recovering");
         }
     }
 
@@ -583,12 +625,17 @@ public class PveLevelOneHorseback implements Listener {
             return;
         }
 
-        // Get configuration values for this phase
-        String phaseText = config.getBossBarPhaseText(phase);
-        double phaseDuration = getPhaseMaxDuration(phase);
+        // Check if the horse still exists and is alive
+        if (state.horse == null || state.horse.isDead()) {
+            if (state.bossBar != null) {
+                state.bossBar.removeAll();
+            }
+            return;
+        }
 
-        // Create or update bossbar
+        // Create bossbar only once
         if (state.bossBar == null) {
+            String phaseText = config.getBossBarPhaseText(phase);
             org.bukkit.boss.BarFlag[] flags = config.isBossBarCreateFog()
                 ? new org.bukkit.boss.BarFlag[] { org.bukkit.boss.BarFlag.CREATE_FOG }
                 : new org.bukkit.boss.BarFlag[] { };
@@ -598,12 +645,19 @@ public class PveLevelOneHorseback implements Listener {
                 config.getBossBarStyle(),
                 flags
             );
-        } else {
+            state.lastBossBarPhase = phase;
+        }
+
+        // Update title if phase changed
+        if (!phase.equals(state.lastBossBarPhase)) {
+            state.lastBossBarPhase = phase;
+            String phaseText = config.getBossBarPhaseText(phase);
             state.bossBar.setTitle(phaseText);
         }
 
         // Calculate progress based on elapsed time in phase
         long elapsedMs = System.currentTimeMillis() - state.phaseStartTime;
+        double phaseDuration = getPhaseMaxDuration(phase);
         double phaseProgressMs = phaseDuration * 50.0; // Convert ticks to ms (1 tick = 50ms)
         double progress = Math.min(1.0, Math.max(0.0, 1.0 - (elapsedMs / phaseProgressMs)));
         state.bossBar.setProgress(progress);
@@ -628,18 +682,150 @@ public class PveLevelOneHorseback implements Listener {
      */
     private double getPhaseMaxDuration(String phase) {
         switch (phase) {
-            case "telegraph":
+            case "charging":
                 return config.getTelegraphDurationTicks();
-            case "dash":
+            case "trample":
                 // Use a reasonable estimate: at least 1 second, but could be longer if max distance requires it
                 double estimatedTicks = (config.getMaxDashDistance() / config.getDashSpeed()) * 20.0;
                 return Math.max(20.0, Math.min(estimatedTicks, 100.0)); // Between 1-5 seconds
-            case "stun":
+            case "stunned":
                 return config.getStunDurationTicks();
+            case "recovering":
+                return config.getAttackCooldownTicks();
             case "cooldown":
                 return config.getAttackCooldownTicks();
             default:
                 return 100;
+        }
+    }
+
+    /**
+     * Play the sound for a phase transition.
+     */
+    private void playPhaseSound(BossState state, String phase) {
+        String soundName = config.getPhaseSound(phase);
+        if (soundName == null || soundName.isEmpty()) {
+            return;
+        }
+
+        try {
+            Sound sound = Sound.valueOf(soundName);
+            Location soundLocation = state.horse.getLocation();
+            
+            // Play sound only to players with playingPVE tag
+            for (Player player : state.horse.getWorld().getPlayers()) {
+                if (player.getScoreboardTags().contains("playingPVE")) {
+                    player.playSound(soundLocation, sound, 1.0f, 1.0f);
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("Unknown sound: " + soundName);
+        }
+    }
+
+    /**
+     * Play the hit sound at a location.
+     */
+    private void playHitSound(Location location) {
+        String soundName = config.getHitSound();
+        if (soundName == null || soundName.isEmpty()) {
+            return;
+        }
+
+        try {
+            Sound sound = Sound.valueOf(soundName);
+            World world = location.getWorld();
+            if (world == null) {
+                return;
+            }
+            
+            // Play sound only to players with playingPVE tag
+            for (Player player : world.getPlayers()) {
+                if (player.getScoreboardTags().contains("playingPVE")) {
+                    player.playSound(location, sound, 1.0f, 1.0f);
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("Unknown hit sound: " + soundName);
+        }
+    }
+
+    /**
+     * Play the charging bell sound to warn players about incoming charge.
+     */
+    private void playChargingBellSound(BossState state) {
+        try {
+            Sound sound = Sound.valueOf("BLOCK_BELL_RESONATE");
+            Location soundLocation = state.horse.getLocation();
+            
+            // Play sound only to players with playingPVE tag
+            for (Player player : state.horse.getWorld().getPlayers()) {
+                if (player.getScoreboardTags().contains("playingPVE")) {
+                    player.playSound(soundLocation, sound, 1.0f, 1.0f);
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            plugin.getLogger().warning("Unknown charging bell sound");
+        }
+    }
+
+    /**
+     * Spawn block particles at a location by detecting nearby blocks.
+     */
+    private void spawnHitParticles(Location location) {
+        int particleCount = config.getHitParticleCount();
+        if (particleCount <= 0) {
+            return;
+        }
+
+        World world = location.getWorld();
+        if (world == null) {
+            return;
+        }
+
+        // Get nearby blocks (3x3x3 cube around the player)
+        java.util.Set<Material> nearbyBlockMaterials = new java.util.HashSet<>();
+        int range = 1;
+        for (int x = -range; x <= range; x++) {
+            for (int y = -range; y <= range; y++) {
+                for (int z = -range; z <= range; z++) {
+                    Block block = location.clone().add(x, y, z).getBlock();
+                    if (!block.getType().equals(Material.AIR)
+                        && !block.getType().equals(Material.CAVE_AIR)
+                        && !block.getType().equals(Material.VOID_AIR)) {
+                        nearbyBlockMaterials.add(block.getType());
+                    }
+                }
+            }
+        }
+
+        // If no nearby blocks found, use stone as fallback
+        if (nearbyBlockMaterials.isEmpty()) {
+            nearbyBlockMaterials.add(Material.STONE);
+        }
+
+        // Spawn particles for each nearby block material
+        for (Material material : nearbyBlockMaterials) {
+            if (material.isBlock()) {
+                for (int i = 0; i < particleCount / Math.max(1, nearbyBlockMaterials.size()); i++) {
+                    // Random offset for particle spread
+                    double offsetX = (Math.random() - 0.5) * 2;
+                    double offsetY = Math.random();
+                    double offsetZ = (Math.random() - 0.5) * 2;
+
+                    Location particleLocation = location.clone().add(offsetX, offsetY, offsetZ);
+                    world.spawnParticle(
+                        Particle.BLOCK,
+                        particleLocation,
+                        1,
+                        0,
+                        0,
+                        0,
+                        0.1,
+                        material.createBlockData()
+                    );
+                }
+            }
         }
     }
 }

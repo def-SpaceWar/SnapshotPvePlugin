@@ -77,25 +77,17 @@ public class PveSize implements CommandExecutor {
         }
 
         // Execute selector
-        String fullCommand = String.format(
-            "minecraft:execute as %s run data merge entity @s {}",
-            selector
-        );
-
         List<Entity> entities = new ArrayList<>();
-        for (String selectorPart : selector.split(",")) {
-            try {
-                List<Entity> selected = Bukkit.selectEntities(sender, selectorPart.trim());
-                entities.addAll(selected);
-            } catch (IllegalArgumentException e) {
-                sender.sendMessage(
-                    Component.text(
-                        "Invalid selector: " + selectorPart,
-                        NamedTextColor.RED
-                    )
-                );
-                return true;
-            }
+        try {
+            entities = Bukkit.selectEntities(sender, selector);
+        } catch (IllegalArgumentException e) {
+            sender.sendMessage(
+                Component.text(
+                    "Invalid selector: " + selector,
+                    NamedTextColor.RED
+                )
+            );
+            return true;
         }
 
         if (entities.isEmpty()) {

@@ -26,8 +26,12 @@ commands:
     usage: /pveexecute <if|unless> tag=<scoreboard-tag> run <command...> OR /pveexecute [if|unless] [inLobby=true|false] [@selector] run <command...>
     permission: snapshotpve.execute
   pveboss:
-    description: Spawn a level-specific PVE boss.
-    usage: /pveboss <level> <x> <y> <z> [snbt]
+    description: Spawn a level-specific PVE boss or mannequin.
+    usage: /pveboss <level> <x> <y> <z> [profile:name|snbt] [mannequin]
+    permission: snapshotpve.boss
+  pvebossmannequin:
+    description: Spawn a level-specific PVE boss mannequin (armor stand).
+    usage: /pvebossmannequin <level> <x> <y> <z> <profile>
     permission: snapshotpve.boss
   pveread:
     description: Run a command when a lectern page matches a condition.
@@ -103,8 +107,8 @@ commands:
     usage: /pvesize <selector> <startSize> <endSize> <ticks> <linear|exponential|sinusoidal>
     permission: snapshotpve.size
   pvespiral:
-    description: Create an elliptical spiral particle effect.
-    usage: /pvespiral <particle> <x> <y> <z> <majorAxis> <minorAxis> <horizontalStep> <yStep> <height> <intervalTicks> [sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]
+    description: Create an expanding elliptical spiral particle effect.
+    usage: /pvespiral <particle> <x> <y> <z> <startRadius> <endRadius> <height> <tickDuration> [sound|NONE] [startColor=RRGGBB] [endColor=RRGGBB] [size=float]
     permission: snapshotpve.spiral
 permissions:
   snapshotpve.camera:
