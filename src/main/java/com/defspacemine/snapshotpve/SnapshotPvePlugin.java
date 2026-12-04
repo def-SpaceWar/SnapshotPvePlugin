@@ -65,6 +65,8 @@ public class SnapshotPvePlugin extends JavaPlugin {
         pveCamera = new SnapshotPveCamera(this);
         pveKitListener = new PveKitListener(this);
         getServer().getPluginManager().registerEvents(pveKitListener, this);
+        getServer().getPluginManager().registerEvents(new HorsebackRiderListener(), this);
+        getServer().getPluginManager().registerEvents(new PveLevelOneHorseback(this), this);
         Objects.requireNonNull(
             getCommand("pvecam"),
             "pvecam command is missing from the plugin descriptor"
@@ -170,6 +172,14 @@ public class SnapshotPvePlugin extends JavaPlugin {
             getCommand("pveread"),
             "pveread command is missing from the plugin descriptor"
         ).setExecutor(new PveRead(this));
+        Objects.requireNonNull(
+            getCommand("pvesize"),
+            "pvesize command is missing from the plugin descriptor"
+        ).setExecutor(new PveSize(this));
+        Objects.requireNonNull(
+            getCommand("pvespiral"),
+            "pvespiral command is missing from the plugin descriptor"
+        ).setExecutor(new PveSpiral(this));
         pveBossBars = new PveBossBars(this);
         Objects.requireNonNull(
             getCommand("pvestandardbossbar"),

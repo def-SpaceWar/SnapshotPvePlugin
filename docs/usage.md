@@ -127,6 +127,21 @@ count. Originals retain their mounts and team. On a cancelled spawn, the current
 batch is rolled back and can be retried.
 It honors `/execute in` and requires `snapshotpve.scale` (operators by default).
 
+### Horseback rider damage deferral
+
+Tag any entity with `pvehorsebackrider` to defer all damage it receives to its mount instead.
+If the entity is not riding anything, it takes damage normally. This is useful for creating
+mounted units where only the horse's health matters for the encounter.
+
+```text
+/summon minecraft:zombie ~ ~ ~ {Passengers:[{id:"minecraft:armor_stand"}],Tags:["pvehorsebackrider"]}
+execute as @e[tag=pvehorsebackrider] run mount @s @e[type=horse,limit=1,sort=nearest]
+```
+
+The rider can be any entity type, and the mount can be any rideable entity that extends `Damageable`
+(horses, donkeys, mules, camels, etc.). When the rider takes damage, the event is cancelled and
+the damage is applied to the mount instead.
+
 ### PVE bosses
 
 ```text
@@ -210,6 +225,74 @@ or to select another loaded world. When a participant dies and the checkpoint fl
 types of command-created bar are removed from that lobby's worlds; bars in other lobbies remain.
 Both commands require `snapshotpve.bossbar` (operators by default).
 
+### Level 1 Keyholder Mounted Phase
+
+When The Keyholder (a Zombie tagged with `keyholder` and `pvehorsebackrider`) is riding a Zombie Horse
+in a PVE Level 1 arena, this advanced boss phase is automatically activated. The boss performs
+periodic trample attacks with the following pattern:
+
+**Telegraph Phase (1.5 seconds):**
+- The horse freezes in place with no XZ movement
+- Plays `ENTITY_ZOMBIE_HORSE_ANGRY` and `BLOCK_CHAIN_PLACE` sounds
+- Performs a raycast from the horse through the nearest playingPVE player's position
+- Displays a particle line of `SOUL_FIRE_FLAME` and `CRIT` particles along the raycast path
+
+**Dash Phase:**
+- The horse launches forward at high speed along the raycast direction
+- Players within 1 block of the horse take heavy damage (8 half-hearts by default)
+- Hit players receive knockback perpendicular to the dash and Slowness II for 2 seconds
+- As the horse dashes, particles spawn in a circular pattern around it
+
+**Collision & Stun:**
+- When the horse hits any solid block or travels 25 blocks, it stops
+- Explosion particles and impact sounds spawn at the collision point
+- The horse takes 15% self-damage (configurable)
+- Both the horse and rider receive Slowness 10 and glow for 3.5 seconds (configurable)
+- During the stun, players can safely land melee hits
+
+The attack cooldown is 10 seconds (configurable). All timing, damage, knockback, and radius values
+can be adjusted in `config.yml` under the `keyholder-mounted:` section.
+
+**Configuration Values:**
+- `dash_speed`: Velocity multiplier (default: 1.8)
+- `attack_cooldown_ticks`: Cooldown between attacks in ticks (default: 200 / 10 seconds)
+- `telegraph_duration_ticks`: Duration of telegraph phase (default: 30 / 1.5 seconds)
+- `stun_duration_ticks`: Duration of stun after collision (default: 70 / 3.5 seconds)
+- `attack_radius`: Radius for damage around horse (default: 1.0 block)
+- `dash_damage`: Damage to players caught (default: 8.0 half-hearts)
+- `knockback_strength`: Knockback multiplier (default: 0.5)
+- `self_damage_percentage`: HP damage to horse on collision (default: 15.0%)
+- `slowness_duration_ticks`: Duration of Slowness II on hit players (default: 40 / 2 seconds)
+- `max_dash_distance`: Maximum dash distance (default: 25.0 blocks)
+
+**Boss Bar Configuration:**
+
+The boss bar displays the current phase of the attack with customizable text, color, style, and progress per phase.
+All settings are under `keyholder-mounted.bossbar` in `config.yml`:
+
+- `enabled`: Whether to show the boss bar (default: `true`)
+- `color`: Bar color: `PURPLE`, `BLUE`, `RED`, `GREEN`, `YELLOW`, `WHITE`, `PINK` (default: `RED`)
+- `style`: Bar style: `SOLID`, `SEGMENTED_6`, `SEGMENTED_10`, `SEGMENTED_12`, `SEGMENTED_20` (default: `SEGMENTED_10`)
+- `create_fog`: Whether to darken the sky around the boss bar (default: `false`)
+
+Each phase has three configurable values under `phases.<phase>`:
+
+- **telegraph** — displayed during the warning/raycast phase
+  - `text`: Display text (supports color codes like `§c` for red, `§4` for dark red) (default: `§c⚡ TELEGRAPH ⚡`)
+  - `progress`: Bar fill from 0.0 to 1.0 (default: `0.33`)
+
+- **dash** — displayed while the horse is charging
+  - `text`: Display text (default: `§4⚔ CHARGING ⚔`)
+  - `progress`: Bar fill (default: `0.67`)
+
+- **stun** — displayed during the stun phase after collision
+  - `text`: Display text (default: `§7✦ STUNNED ✦`)
+  - `progress`: Bar fill (default: `1.0`)
+
+- **cooldown** — displayed after stun ends, before the next telegraph
+  - `text`: Display text (default: `§6✠ RECOVERING ✠`)
+  - `progress`: Bar fill (default: `0.5`)
+
 ### Delayed commands and Minecraft functions
 
 ```text
@@ -278,6 +361,28 @@ command. The tag check repeats on every invocation. In a repeating command block
 example will attempt `setblock` on every tick while no entity matches; it is not a one-shot trigger.
 Requires `snapshotpve.execute`.
 
+### Animated size changes
+
+```text
+/pvesize @e[type=armor_stand,limit=1] 0.5 2.0 100 linear
+/pvesize @e[tag=boss,limit=1] 1.5 0.5 60 exponential
+/pvesize @a[tag=shrinking] 1.0 0.1 40 sinusoidal
+```
+
+`/pvesize <selector> <startSize> <endSize> <ticks> <linear|exponential|sinusoidal>` smoothly
+animates entity sizes over the specified duration. The easing function determines how the size
+changes over time:
+
+- `linear` — constant rate of change
+- `exponential` — accelerates from start, decelerates near the end
+- `sinusoidal` — smooth acceleration and deceleration using a cosine curve
+
+Each animation updates every tick by modifying the entity's `scale` attribute. If an entity is
+still animating when a new animation targets it, the previous animation is cancelled and replaced.
+Only living entities can be animated; the command silently ignores non-living entities in the
+selector. Size values can be any positive number; typical scale values range from 0.1 to 10.0.
+Requires `snapshotpve.size` (operators by default).
+
 ### Rectangular particle spirals
 
 ```text
@@ -311,6 +416,39 @@ not supported. An optional sound plays once per ring with volume and pitch 1. Wi
 it is audible normally to players in the world; a Minecraft
 selector limits it to matching players resolved when the command runs. The command requires
 `snapshotpve.particlespiral` (operators by default).
+
+### Elliptical particle spirals
+
+```text
+/pvespiral <particle> <x> <y> <z> <majorAxis> <minorAxis> <horizontalStep> <yStep> <height> <intervalTicks> [sound|NONE] [soundTargetSelector] [color=RRGGBB] [angle=degrees]
+/pvespiral minecraft:flame ~ ~ ~ 5.0 3.0 0.25 0.1 15 1
+/pvespiral dust ~ ~ ~ 8.0 4.0 0.3 0.1 20 1 color=FF00FF angle=3
+/execute as @a[tag=playingPVE,distance=0..] at @s run pvespiral flame ~ ~ ~ 6.0 2.0 0.25 0.1 10 1
+/pvespiral crit 100 64 -30 10.0 5.0 0.2 0.15 25 2 ENTITY_GENERIC_HURT @a[tag=playingPVE]
+```
+
+Creates an elliptical spiral particle effect. Coordinates specify the center of the base in the
+command's execution world, and support `~` offsets from its execution position. `majorAxis` is
+the larger radius (along the first axis) and `minorAxis` is the smaller radius (along the
+perpendicular axis), creating an oval or circle depending on the ratio.
+
+Each interval emits a complete spiral ring with particles spaced no more than `horizontalStep`
+blocks apart around the ellipse perimeter. The first ring appears one `yStep` above the base,
+and subsequent rings rise by `yStep`. Height is relative to the base: the number of rings is
+`ceil(height / yStep)`, with the last ring capped at the requested height. The interval is in
+ticks, at least 1. Axes, steps, and dimensions must be positive finite numbers. A ring may
+contain at most 1,024 particles; increase `horizontalStep` if the command rejects the ring size.
+
+Optional `angle=` rotates each successive ring around the center by that many degrees per height
+step; the first ring is unrotated. For example, `angle=3` turns the second ring 3 degrees and the
+third 6 degrees. Negative values reverse the rotation; omitting it leaves the rings unrotated.
+
+Particle names are Bukkit names or namespaced keys. Dust requires an initial six-digit RGB hex
+`color=RRGGBB`; its rings fade from that color to white over the height of the effect. A single
+ring uses the initial color. Other particles requiring extra data are not supported. An optional
+sound plays once per ring with volume and pitch 1. Without a selector, it is audible normally to
+players in the world; a Minecraft selector limits it to matching players resolved when the command
+runs. The command requires `snapshotpve.spiral` (operators by default).
 
 ### Summoned mob dialogue and prologue sequences
 

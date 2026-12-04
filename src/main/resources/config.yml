@@ -1,1 +1,65 @@
+# PVE Plugin Configuration
 
+# Configuration for the mounted Keyholder boss in Level 1 Phase 3
+keyholder-mounted:
+  # Dash velocity multiplier (higher = faster movement)
+  dash_speed: 1.8
+
+  # Cooldown between attacks in ticks (20 ticks = 1 second)
+  attack_cooldown_ticks: 200  # 10 seconds
+
+  # Duration of the stun effect after collision in ticks
+  stun_duration_ticks: 70  # 3.5 seconds (Slowness 10 + Glowing)
+
+  # Radius around the horse where players take damage during dash
+  attack_radius: 1.0  # blocks
+
+  # Percentage of horse's max health dealt as self-damage on collision
+  self_damage_percentage: 15.0
+
+  # Duration of the telegraph phase (particle line + frozen movement) in ticks
+  telegraph_duration_ticks: 30  # 1.5 seconds
+
+  # Knockback strength multiplier applied perpendicular to dash direction
+  knockback_strength: 0.5
+
+  # Maximum distance the horse can dash before stopping
+  max_dash_distance: 25.0  # blocks
+
+  # Damage dealt to players caught in the attack radius
+  dash_damage: 8.0  # half-hearts
+
+  # Duration of Slowness II effect applied to hit players in ticks
+  slowness_duration_ticks: 40  # 2 seconds
+
+  # Boss bar configuration
+  bossbar:
+    # Enable/disable the boss bar
+    enabled: true
+
+    # Color of the boss bar (PURPLE, BLUE, RED, GREEN, YELLOW, WHITE, PINK)
+    color: "RED"
+
+    # Division style (SOLID, SEGMENTED_6, SEGMENTED_10, SEGMENTED_12, SEGMENTED_20)
+    style: "SOLID"
+
+    # Create fog effect (darkens the sky around boss bar)
+    create_fog: false
+
+    # Phase text configurations
+    phases:
+      telegraph:
+        # Text shown during telegraph phase
+        text: "§c 👁 WATCHING 👁"
+
+      dash:
+        # Text shown during dash phase
+        text: "§4⚔ CHARGING ⚔"
+
+      stun:
+        # Text shown during stun phase
+        text: "§7𐂃 STUNNED 𐂃"
+
+      cooldown:
+        # Text shown during cooldown
+        text: "§6❤ RECOVERING  ❤"
