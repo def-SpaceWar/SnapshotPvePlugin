@@ -14,12 +14,16 @@ import java.util.Set;
 import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.kyori.adventure.nbt.BinaryTagTypes;
 import net.kyori.adventure.nbt.TagStringIO;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Zombie;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -78,11 +82,57 @@ class PveBossTest {
         };
         PveBoss boss = new PveBoss(plugin);
         boss.onCommand(sender, command, "pveboss", new String[] {"1", "~", "~", "~"});
+        boss.onCommand(sender, command, "pveboss", new String[] {"1.1", "~", "~", "~"});
         boss.onCommand(sender, command, "pveboss", new String[] {"2", "~", "~", "~"});
         assertEquals(List.of(
             "No player in this world has a difficulty0 through difficulty4 tag.",
-            "Only PVE boss level 1 is supported."
+            "No player in this world has a difficulty0 through difficulty4 tag.",
+            "Only PVE boss levels 1 and 1.1 are supported."
         ), messages);
+    }
+
+    @Test
+    void revenantUsesTheSameLoadoutsWithRedstoneTrims() {
+        for (int difficulty = 0; difficulty <= 4; difficulty++) {
+            PveBoss.Loadout keyholder = PveBoss.loadout(difficulty);
+            PveBoss.Loadout revenant = PveBoss.revenantLoadout(difficulty);
+            assertEquals(keyholder.mainHand(), revenant.mainHand());
+            assertRedstoneTrim(keyholder.helmet(), revenant.helmet());
+            assertRedstoneTrim(keyholder.chestplate(), revenant.chestplate());
+            assertRedstoneTrim(keyholder.leggings(), revenant.leggings());
+            assertRedstoneTrim(keyholder.boots(), revenant.boots());
+        }
+        assertThrows(IllegalArgumentException.class, () -> PveBoss.revenantLoadout(5));
+    }
+
+    private static void assertRedstoneTrim(PveBoss.ArmorSpec original, PveBoss.ArmorSpec actual) {
+        if (original == null) {
+            assertNull(actual);
+        } else {
+            assertEquals(new PveBoss.ArmorSpec(original.material(), "redstone", original.trimPattern()), actual);
+        }
+    }
+
+    @Test
+    void revenantHasVisibleGoldBoldNameAndIsAdult() {
+        List<String> operations = new ArrayList<>();
+        Zombie zombie = (Zombie) Proxy.newProxyInstance(
+            Zombie.class.getClassLoader(), new Class<?>[] {Zombie.class},
+            (proxy, method, args) -> {
+                switch (method.getName()) {
+                    case "customName" -> assertEquals(
+                        Component.text("The Revenant", NamedTextColor.GOLD, TextDecoration.BOLD), args[0]
+                    );
+                    case "setCustomNameVisible" -> assertEquals(true, args[0]);
+                    case "setAdult" -> { }
+                    default -> throw new AssertionError("Unexpected zombie method: " + method.getName());
+                }
+                operations.add(method.getName());
+                return null;
+            }
+        );
+        PveBoss.configureIdentity(zombie, true);
+        assertEquals(List.of("customName", "setCustomNameVisible", "setAdult"), operations);
     }
 
     @Test

@@ -26,7 +26,7 @@ public class HorsebackRiderListener implements Listener {
             return;
         }
 
-        double damage = event.getDamage();
+        double damage = event.getDamage() * PveLevelOneHorseback.HORSE_RESISTANCE_DAMAGE_MULTIPLIER;
         event.setCancelled(true);
 
         if (vehicle instanceof Damageable damageable) {

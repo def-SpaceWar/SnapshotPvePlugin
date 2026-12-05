@@ -127,6 +127,18 @@ count. Originals retain their mounts and team. On a cancelled spawn, the current
 batch is rolled back and can be retried.
 It honors `/execute in` and requires `snapshotpve.scale` (operators by default).
 
+### PVE no-violence loadouts
+
+Run `/pveNoViolence true` from a player or command block in a PVE lobby world to enable
+the restriction in that exact world. Bows, hoes, and tridents/spears are replaced with stone
+swords; other swords and axes are downgraded to their stone versions. The restriction also
+blocks their use and converts matching items acquired while enabled. Run
+`/pveNoViolence false` in the same world to restore the original weapon items without resetting
+other inventory or kit cooldowns. This setting is not server-wide and resets when its world
+unloads, a player dies in that world, or the plugin restarts. Players need
+`snapshotpve.noviolence` (operators by default);
+command blocks can run it directly.
+
 ### Horseback rider damage deferral
 
 Tag any entity with `pvehorsebackrider` to defer all damage it receives to its mount instead.
@@ -142,18 +154,24 @@ The rider can be any entity type, and the mount can be any rideable entity that 
 (horses, donkeys, mules, camels, etc.). When the rider takes damage, the event is cancelled and
 the damage is applied to the mount instead.
 
+When the mounted Keyholder misses a trample and becomes stunned, the zombie horse loses
+15% of its maximum health directly, even with resistance or recent-hit immunity. This
+health penalty bypasses normal damage events and can kill the horse.
+
 ### PVE bosses
 
 ```text
 /pveboss 1 100 64 -30
 /pveboss 1 ~ ~1 ~ {Health:40.0f,Tags:["custom"]}
+/pveboss 1.1 ~ ~ ~
 ```
 
-`/pveboss <level> <x> <y> <z> [snbt]` spawns the level 1 Keyholder zombie in the
+`/pveboss <level> <x> <y> <z> [snbt]` spawns the level 1 Keyholder zombie or the
+level 1.1 secret boss Revenant husk in the
 sender's world. Coordinates accept numbers or `~` offsets. Run it as a player, entity,
 or command block. The highest `difficulty0` through `difficulty4` tag on players in
 that world selects debug, easy, normal, hard, or ascended equipment respectively; no
-boss spawns without one. Level 1 is the only supported level.
+boss spawns without one. Levels 1 and 1.1 are supported.
 
 | Difficulty | Main hand | Chestplate | Leggings | Boots |
 | --- | --- | --- | --- | --- |
@@ -163,11 +181,14 @@ boss spawns without one. Level 1 is the only supported level.
 | Hard | Trial key | Diamond, amethyst eye | Iron, resin silence | Diamond, amethyst flow |
 | Ascended | Ominous trial key | Netherite, amethyst eye | Netherite, amethyst silence | Netherite, amethyst flow |
 
-All difficulties use a gold helmet with quartz coast trim. Every occupied armor slot
+The Keyholder always uses a gold helmet with quartz coast trim. Every occupied armor slot
 glints without adding enchantment effects, including armor supplied through SNBT.
 
 The Keyholder joins the `hunter` scoreboard team and receives the `keyholder` tag.
-It is named **The Keyholder** in dark green by default. Optional entity SNBT merges
+It is named **The Keyholder** in dark green by default. The Revenant uses the same
+equipment and trim patterns, but every armor trim uses redstone. It joins `hunter`,
+receives the `secretHusk` tag, and defaults to an adult husk with a visible, bold gold
+**The Revenant** name. Optional entity SNBT merges
 with its defaults, so it can override the name or equipment and add other data; it
 cannot change the entity type or remove the required tag or team. The `hunter` team
 must already exist. The command requires `snapshotpve.boss` (operators by default).
@@ -329,6 +350,20 @@ integers, and mappings must be unique and within the range. Commands must be dou
 escape quotes and backslashes inside them as `\"` and `\\`. A leading slash is optional.
 The sender needs `snapshotpve.random` (operators by default) and permission for the chosen
 command.
+
+### Transport to the lobby world
+
+```text
+/pveTransport @a[distance=..3,gamemode=adventure,tag=playingPVE] -274 60 -68
+```
+
+Teleports the players matched by the selector from a PVE dimension world (for example
+`pvelobby0_end` or `pvelobby0_overworld`) back to the lobby's original world (`pvelobby0`) at
+the given coordinates, keeping their facing. Selectors resolve in the sender's context (so
+`distance` is measured from a command block) and support the usual filters such as
+`gamemode`, `tag` and `distance`. Non-player matches, players outside a lobby, and players
+already in the lobby's main world are skipped. Requires `snapshotpve.transport` (operators by
+default; command blocks are always allowed).
 
 ### Execute based on a lectern page
 

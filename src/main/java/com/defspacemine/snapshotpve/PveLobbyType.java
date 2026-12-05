@@ -1354,6 +1354,7 @@ public class PveLobbyType extends LobbyType {
             PlayerInventory inventory = player.getInventory();
             inventory.clear();
             inventory.setContents(cloneItems(saved));
+            SnapshotPvePlugin.getInstance().getPveNoViolence().refreshInventory(player);
             player.updateInventory();
         }
 

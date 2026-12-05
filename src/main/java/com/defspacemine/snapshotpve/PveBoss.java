@@ -23,6 +23,7 @@ import org.bukkit.command.ProxiedCommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntitySnapshot;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Husk;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Zombie;
 import org.bukkit.inventory.EntityEquipment;
@@ -53,10 +54,11 @@ final class PveBoss implements CommandExecutor {
             sender.sendMessage(USAGE);
             return true;
         }
-        if (!args[0].equals("1")) {
-            sender.sendMessage("Only PVE boss level 1 is supported.");
+        if (!args[0].equals("1") && !args[0].equals("1.1")) {
+            sender.sendMessage("Only PVE boss levels 1 and 1.1 are supported.");
             return true;
         }
+        boolean revenant = args[0].equals("1.1");
         CommandSender source = sender;
         while (source instanceof ProxiedCommandSender proxied) {
             source = proxied.getCallee();
@@ -88,8 +90,10 @@ final class PveBoss implements CommandExecutor {
             String nbt = String.join(" ", Arrays.copyOfRange(args, 4, args.length));
             CompoundBinaryTag extra = parseExtra(nbt);
 
-            Zombie template = world.createEntity(location, Zombie.class);
-            configure(template, difficulty);
+            Zombie template = revenant
+                ? world.createEntity(location, Husk.class)
+                : world.createEntity(location, Zombie.class);
+            configure(template, difficulty, revenant);
             EntitySnapshot initial = template.createSnapshot();
             if (initial == null) {
                 throw new IllegalArgumentException("Could not create the boss template.");
@@ -97,8 +101,9 @@ final class PveBoss implements CommandExecutor {
             CompoundBinaryTag base = TagStringIO.tagStringIO().asCompound(initial.getAsString());
             String merged = TagStringIO.tagStringIO().asString(merge(base, extra));
             EntitySnapshot snapshot = plugin.getServer().getEntityFactory().createEntitySnapshot(merged);
-            if (snapshot.getEntityType() != EntityType.ZOMBIE) {
-                throw new IllegalArgumentException("The boss must remain a zombie.");
+            EntityType expectedType = revenant ? EntityType.HUSK : EntityType.ZOMBIE;
+            if (snapshot.getEntityType() != expectedType) {
+                throw new IllegalArgumentException("The boss must remain a " + (revenant ? "husk." : "zombie."));
             }
             Entity boss = snapshot.createEntity(location);
             if (!boss.isInWorld()) {
@@ -111,8 +116,9 @@ final class PveBoss implements CommandExecutor {
                     throw new IllegalStateException("The spawned boss is not a zombie.");
                 }
                 applyArmorGlint(zombie.getEquipment());
-                if (!boss.getScoreboardTags().contains("keyholder") && !boss.addScoreboardTag("keyholder")) {
-                    sender.sendMessage("The boss could not receive its required keyholder tag.");
+                String requiredTag = revenant ? "secretHusk" : "keyholder";
+                if (!boss.getScoreboardTags().contains(requiredTag) && !boss.addScoreboardTag(requiredTag)) {
+                    sender.sendMessage("The boss could not receive its required " + requiredTag + " tag.");
                     return true;
                 }
                 team.addEntity(boss);
@@ -188,15 +194,27 @@ final class PveBoss implements CommandExecutor {
         equipment.setArmorContents(armor);
     }
 
-    private static void configure(Zombie zombie, int difficulty) {
-        zombie.customName(Component.text("The Keyholder", NamedTextColor.DARK_GREEN, TextDecoration.BOLD));
+    private static void configure(Zombie zombie, int difficulty, boolean revenant) {
+        configureIdentity(zombie, revenant);
         EntityEquipment equipment = zombie.getEquipment();
-        Loadout loadout = loadout(difficulty);
+        Loadout loadout = revenant ? revenantLoadout(difficulty) : loadout(difficulty);
         equipment.setItemInMainHand(new ItemStack(loadout.mainHand()));
         equipment.setHelmet(armor(loadout.helmet()));
         equipment.setChestplate(armor(loadout.chestplate()));
         equipment.setLeggings(armor(loadout.leggings()));
         equipment.setBoots(armor(loadout.boots()));
+    }
+
+    static void configureIdentity(Zombie zombie, boolean revenant) {
+        zombie.customName(Component.text(
+            revenant ? "The Revenant" : "The Keyholder",
+            revenant ? NamedTextColor.GOLD : NamedTextColor.DARK_GREEN,
+            TextDecoration.BOLD
+        ));
+        if (revenant) {
+            zombie.setCustomNameVisible(true);
+            zombie.setAdult();
+        }
     }
 
     record ArmorSpec(Material material, String trimMaterial, String trimPattern) {}
@@ -225,6 +243,21 @@ final class PveBoss implements CommandExecutor {
                 new ArmorSpec(Material.NETHERITE_BOOTS, "amethyst", "flow"));
             default -> throw new IllegalArgumentException("Unsupported difficulty.");
         };
+    }
+
+    static Loadout revenantLoadout(int difficulty) {
+        Loadout original = loadout(difficulty);
+        return new Loadout(
+            original.mainHand(),
+            redstoneTrim(original.helmet()),
+            redstoneTrim(original.chestplate()),
+            redstoneTrim(original.leggings()),
+            redstoneTrim(original.boots())
+        );
+    }
+
+    private static ArmorSpec redstoneTrim(ArmorSpec spec) {
+        return spec == null ? null : new ArmorSpec(spec.material(), "redstone", spec.trimPattern());
     }
 
     private static ItemStack armor(ArmorSpec spec) {

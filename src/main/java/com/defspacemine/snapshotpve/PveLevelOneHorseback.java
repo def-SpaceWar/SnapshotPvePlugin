@@ -42,6 +42,8 @@ import net.kyori.adventure.text.format.NamedTextColor;
  */
 public class PveLevelOneHorseback implements Listener {
 
+    static final double HORSE_RESISTANCE_DAMAGE_MULTIPLIER = 5.0;
+
     private final SnapshotPvePlugin plugin;
     private final Map<UUID, BossState> activeBosses = new HashMap<>();
     private final PveLevelOneHorsebackConfig config;
@@ -551,9 +553,10 @@ public class PveLevelOneHorseback implements Listener {
         state.currentPhase = "stunned";
         state.phaseStartTime = System.currentTimeMillis();
 
-        // Apply self-damage to horse (10% max HP)
-        double selfDamage = state.horse.getMaxHealth() * 0.1;
-        state.horse.damage(selfDamage);
+        applyStunDamage(state.horse);
+        if (state.horse.isDead() || !state.horse.isValid()) {
+            return;
+        }
 
         // Apply slowness to horse and boss
         int slownessDurationTicks = 160; // 8 seconds
@@ -576,6 +579,12 @@ public class PveLevelOneHorseback implements Listener {
         
         // Play stunned phase sound
         playPhaseSound(state, "stunned");
+    }
+
+    static void applyStunDamage(ZombieHorse horse) {
+        // A fixed health penalty bypasses resistance and recent-hit immunity.
+        double remainingHealth = horse.getHealth() - horse.getMaxHealth() * 0.15;
+        horse.setHealth(Math.max(0.0, remainingHealth));
     }
 
     /**

@@ -102,6 +102,12 @@ commands:
     description: Enable or disable PvP in all loaded PVE lobby dimension worlds.
     usage: /setpvepvp <true|false>
     permission: snapshotpve.setpvp
+  pvenoviolence:
+    description: Restrict weapon loadouts in the current PVE lobby world.
+    usage: /pveNoViolence <true|false>
+  pvetransport:
+    description: Send players from a PVE dimension world back to their lobby world.
+    usage: /pveTransport <selector> <x> <y> <z>
   pvesize:
     description: Animate entity size changes over time with easing functions.
     usage: /pvesize <selector> <startSize> <endSize> <ticks> <linear|exponential|sinusoidal>
@@ -146,6 +152,12 @@ permissions:
     default: op
   snapshotpve.setpvp:
     description: Allows changing PvP in PVE lobby dimension worlds.
+    default: op
+  snapshotpve.noviolence:
+    description: Allows changing weapon restrictions in a PVE lobby world.
+    default: op
+  snapshotpve.transport:
+    description: Allows transporting players back to their PVE lobby world.
     default: op
   snapshotpve.size:
     description: Allows animating entity size changes.

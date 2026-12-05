@@ -38,6 +38,7 @@ public class SnapshotPvePlugin extends JavaPlugin {
     private SnapshotPveCamera pveCamera;
     private PveKitListener pveKitListener;
     private PveBossBars pveBossBars;
+    private PveNoViolence pveNoViolence;
 
     // Fail loudly when a helper runs before plugin startup
     public static SnapshotPvePlugin getInstance() {
@@ -67,6 +68,16 @@ public class SnapshotPvePlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(pveKitListener, this);
         getServer().getPluginManager().registerEvents(new HorsebackRiderListener(), this);
         getServer().getPluginManager().registerEvents(new PveLevelOneHorseback(this), this);
+        pveNoViolence = new PveNoViolence(this);
+        getServer().getPluginManager().registerEvents(pveNoViolence, this);
+        Objects.requireNonNull(
+            getCommand("pvenoviolence"),
+            "pveNoViolence command is missing from the plugin descriptor"
+        ).setExecutor(pveNoViolence);
+        Objects.requireNonNull(
+            getCommand("pvetransport"),
+            "pvetransport command is missing from the plugin descriptor"
+        ).setExecutor(new PveTransport());
         Objects.requireNonNull(
             getCommand("pvecam"),
             "pvecam command is missing from the plugin descriptor"
@@ -206,6 +217,10 @@ public class SnapshotPvePlugin extends JavaPlugin {
 
     PveBossBars getPveBossBars() {
         return Objects.requireNonNull(pveBossBars, "PVE boss bars are not initialized");
+    }
+
+    PveNoViolence getPveNoViolence() {
+        return Objects.requireNonNull(pveNoViolence, "PVE No Violence is not initialized");
     }
 
     // Toggle PvP across all loaded PVE dimensions
